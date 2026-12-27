@@ -78,3 +78,7 @@ jobs:
         run: psql -v ON_ERROR_STOP=1 -f database/staging/001_identity_customer_security.sql
       - name: Verify branch isolation, OTP privacy and default-deny grants
         run: psql -v ON_ERROR_STOP=1 -f database/staging/verify_branch_isolation.sql
+      - name: Verify audited customer and guarantor registration
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/staging/002_customer_registration.sql
+          psql -v ON_ERROR_STOP=1 -f database/staging/verify_registration.sql

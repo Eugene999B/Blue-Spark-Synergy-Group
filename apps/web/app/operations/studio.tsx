@@ -83,23 +83,18 @@ export default function WorkflowStudio(){
  const step=active.state==="DRAFT"?"Submit application":active.state==="SUBMITTED"?"Recommend for Head Office":active.state==="BRANCH_RECOMMENDED"?"Approve application":active.state==="APPROVED"?"Record disbursement":null;
  const stepRole=active.state==="DRAFT"?"ORIGINATOR":active.state==="SUBMITTED"?"BRANCH_MANAGER":active.state==="BRANCH_RECOMMENDED"?"HEAD_OFFICE":active.state==="APPROVED"?"CASHIER":null;
  return <div className="wf-shell">
- <header className="wf-topbar"><div className="wf-breadcrumb"><a href="/"><ArrowLeft size={17}/> Command center</a><ChevronRight size={15}/><span>Loan Operations Lab</span></div><div className="wf-brand"><span>✦</span><b>BLUE SPARK</b></div>
- <span className="wf-version"><span/> SIMULATOR / V0.4</span></header>
+
  <main className="wf-content">
- <section className="wf-hero"><div className="wf-hero-text"><p className="wf-kicker">LENDING OPERATIONS / CONTROL CENTER</p>
- <h1>Every application.<br/><em>Every decision accountable.</em></h1>
- <p>A premium preview of Blue Spark's full lending journey—from preparation to independent approvals, collection and closure.</p>
- <div className="wf-hero-actions"><button onClick={reset}><RefreshCcw size={15}/> Reset simulation</button><a href="/exports"><FileText size={15}/> Export & intelligence <ArrowRight size={15}/></a></div></div>
- <div className="wf-hero-art" aria-hidden="true"><div className="wf-art-circle"><ShieldCheck size={85}/><span>BS / SECURE LENDING</span></div></div></section>
- <div className="wf-caution"><LockKeyhole size={19}/><div><b>Interactive workflow demonstration only</b><p>Role switching here is for interface testing—not authentication. These are fictional clients and browser-only state changes. No customer data, approval, disbursement or repayment is saved or posted.</p></div></div>
- <section className="wf-stats"><article><span><FileText size={19}/></span><small>Demo applications</small><strong>{stats.applications}</strong><p>Illustrative company portfolio</p></article>
- <article><span><Wallet size={19}/></span><small>Requested principal</small><strong>{format(stats.portfolio)}</strong><p>Sample amounts only</p></article>
- <article><span><UserRoundCheck size={19}/></span><small>Approved / in service</small><strong>{stats.approved}</strong><p>Illustrative progress</p></article>
- <article><span><Clock3 size={19}/></span><small>Reviews to complete</small><strong>{stats.needsReview}</strong><p>Branch and Head Office</p></article></section>
- <section className="wf-workspace"><div className="wf-workspace-header"><div><span>OPERATIONS WORKSPACE</span><h2>Applications & authorizations</h2><p>Use the role simulator to explore how every decision should be controlled.</p></div><button onClick={reset}><RefreshCcw size={16}/> Reset demo</button></div>
- <div className="wf-rolebar"><div><label htmlFor="wf-role">SIMULATED STAFF ROLE</label><select id="wf-role" value={role} onChange={e=>{setRole(e.target.value as Role);setAlert("");}}>{roles.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
- <div><label htmlFor="wf-branch">SIMULATED BRANCH</label><select id="wf-branch" value={branch} onChange={e=>{setBranch(e.target.value);setAlert("");}}>{branchList.map(x=><option key={x} value={x}>{x}</option>)}</select></div>
- <p><Info size={18}/>{role==="HEAD_OFFICE"?"Head Office can view all branches in this simulated interface.":"Branch users see only their selected demonstration branch."} Actual permissions will require signed-in staff identity and server-side enforcement.</p></div>
+ <div className="wf-workspace-header"><h1>Loan operations</h1><a href="/quote">New quote</a></div>
+ <div className="wf-caution"><LockKeyhole size={19}/><div><b>Demo workflow.</b> No live records or payments.</div></div>
+ <section className="wf-stats"><article><span><FileText size={19}/></span><small>Demo applications</small><strong>{stats.applications}</strong></article>
+ <article><span><Wallet size={19}/></span><small>Requested principal</small><strong>{format(stats.portfolio)}</strong></article>
+ <article><span><UserRoundCheck size={19}/></span><small>Approved / in service</small><strong>{stats.approved}</strong></article>
+ <article><span><Clock3 size={19}/></span><small>Reviews to complete</small><strong>{stats.needsReview}</strong></article></section>
+ <section className="wf-workspace"><div className="wf-workspace-header"><div><h2>Applications & authorizations</h2></div><button onClick={reset}><RefreshCcw size={16}/> Reset demo</button></div>
+ <div className="wf-rolebar"><div><label htmlFor="wf-role">Demo role</label><select id="wf-role" value={role} onChange={e=>{setRole(e.target.value as Role);setAlert("");}}>{roles.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
+ <div><label htmlFor="wf-branch">Branch</label><select id="wf-branch" value={branch} onChange={e=>{setBranch(e.target.value);setAlert("");}}>{branchList.map(x=><option key={x} value={x}>{x}</option>)}</select></div>
+</div>
  <div className="wf-grid">
  <section className="wf-list"><div className="wf-list-tools"><label><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find demo loan..." aria-label="Search demo loan"/></label>
  <select value={filter} onChange={e=>setFilter(e.target.value)} aria-label="Status filter"><option value="ALL">All statuses</option>{Object.entries(stateNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
@@ -113,11 +108,11 @@ export default function WorkflowStudio(){
  <div className="wf-progress"><div className="wf-progress-line" style={{width:Math.min(100,progress*20)+"%"}}/>{pipeline.map((s,i)=><div key={s.key} className={"wf-step "+(i<=progress?"done":"")}><span>{i<progress?<Check size={14}/>:String(i+1)}</span><small>{s.title}</small></div>)}</div>
  <div className="wf-detail-tabs"><button className={tab==="summary"?"active":""} onClick={()=>setTab("summary")}>Loan summary</button><button className={tab==="schedule"?"active":""} onClick={()=>setTab("schedule")}>Schedule</button><button className={tab==="history"?"active":""} onClick={()=>setTab("history")}>Activity trail</button></div>
  {tab==="summary"&&<><div className="wf-finance"><div><span>PRINCIPAL</span><b>{format(active.principal)}</b></div><div><span>CONTRACTED OBLIGATION</span><b>{format(active.repayment)}</b></div><div><span>SIMULATED RECEIVED</span><b>{format(active.paid)}</b></div><div><span>OUTSTANDING</span><b>{format(active.repayment-active.paid)}</b></div></div>
- <div className="wf-snapshot"><h3>Approval control snapshot</h3>{[["Application prepared","ORIGINATOR"],["Branch Manager recommendation","BRANCH_MANAGER"],["Head Office final approval","HEAD_OFFICE"],["Disbursement reference","CASHIER"]].map(([label,needed],i)=>
- <div key={label}><span className={progress>i?"wf-check":"wf-pending"}>{progress>i?<CheckCircle2 size={18}/>:<Clock3 size={18}/>}</span><div><b>{label}</b><small>{progress>i?"Marked complete in demo workflow":"Awaiting this stage"}</small></div><span>{actor(needed as Role)}</span></div>)}</div>
- <div className="wf-snapshot-note"><ShieldHalf size={18}/>No external transfers occur. Real disbursements require authenticated Head Office authorization, a unique payment reference and posted ledger entries.</div></>}
- {tab==="schedule"&&<div className="wf-schedule"><div className="wf-schedule-summary"><b>{active.term*4} weekly instalments</b><span>Four weeks per contractual month / DEMO</span></div><div className="wf-table-scroll"><table><thead><tr><th>Week</th><th>Due date</th><th>Instalment</th></tr></thead><tbody>{terms(active).map(x=><tr key={x.week}><td>{String(x.week).padStart(2,"0")}</td><td>{x.due}</td><td>{format(x.amount)}</td></tr>)}</tbody></table></div><p>Illustrative instalment split. Production schedules must be produced by the approved Kotlin financial engine.</p></div>}
- {tab==="history"&&<div className="wf-history"><h3>Demonstration decision trail</h3>{active.history.length?active.history.map((e,i)=><div key={i}><span className="wf-history-node"><History size={15}/></span><div><b>{e.action}</b><small>{actor(e.role)} · {e.at}</small></div></div>):<p>No actions recorded yet for this demonstration loan.</p>}</div>}
+ <div className="wf-snapshot"><h3>Approvals</h3>{[["Application prepared","ORIGINATOR"],["Branch Manager recommendation","BRANCH_MANAGER"],["Head Office final approval","HEAD_OFFICE"],["Disbursement reference","CASHIER"]].map(([label,needed],i)=>
+ <div key={label}><span className={progress>i?"wf-check":"wf-pending"}>{progress>i?<CheckCircle2 size={18}/>:<Clock3 size={18}/>}</span><div><b>{label}</b><small>{progress>i?"Complete":"Pending"}</small></div><span>{actor(needed as Role)}</span></div>)}</div>
+</>}
+ {tab==="schedule"&&<div className="wf-schedule"><div className="wf-schedule-summary"><b>{active.term*4} weekly instalments</b><span>Four weeks per contractual month / DEMO</span></div><div className="wf-table-scroll"><table><thead><tr><th>Week</th><th>Due date</th><th>Instalment</th></tr></thead><tbody>{terms(active).map(x=><tr key={x.week}><td>{String(x.week).padStart(2,"0")}</td><td>{x.due}</td><td>{format(x.amount)}</td></tr>)}</tbody></table></div></div>}
+ {tab==="history"&&<div className="wf-history"><h3>Activity</h3>{active.history.length?active.history.map((e,i)=><div key={i}><span className="wf-history-node"><History size={15}/></span><div><b>{e.action}</b><small>{actor(e.role)} · {e.at}</small></div></div>):<p>No activity yet.</p>}</div>}
  <div className="wf-action"><div><span>AUTHORIZED NEXT STEP</span><b>{step|| (active.state==="DISBURSED"?"Repayments and settlement":active.state==="CLOSED"?"Loan is closed":"No further approval actions")}</b>
  <small>Required: {stepRole?actor(stepRole as Role):"As appropriate"}</small></div>
  {step&&<button className="wf-action-primary" disabled={role!==stepRole||!canAct} onClick={approve}><Check size={17}/>{step}<ArrowRight size={16}/></button>}
@@ -127,10 +122,8 @@ export default function WorkflowStudio(){
  </div>
  {alert&&<div className="wf-inline-alert" role="status"><Info size={17}/>{alert}</div>}
  </section></div></section>
- <section className="wf-next"><div><ShieldCheck size={26}/><b>Permission-first workflow</b><p>Distinct staff duties, branch isolation and independent approvals are enforced in the Kotlin domain tests. The visible role switch is only a simulation.</p></div>
- <div><Layers3 size={26}/><b>Financial lifecycle</b><p>Versions, collections, uncleared cheques, reversals and settlement validations are being built before real financial posting is activated.</p></div>
- <div><Activity size={26}/><b>Export-ready records</b><p>A versioned operations schema is designed to support audit-linked, reconciled financial reports and branch-filtered business exports.</p></div></section>
- <footer className="wf-footer">BLUE SPARK SYNERGY GROUP <span>Internal software preview / No operational lending</span></footer>
+
+
  </main>
  </div>;
 }
