@@ -50,6 +50,28 @@ class ApiSecurityTest(@Autowired val mvc: MockMvc) {
             jsonPath("$.illustrativeOnly") { value(true) }
         }
     }
+    @Test fun servicingPreviewIsPublicMathAndDoesNotOpenAnAccount() {
+        mvc.post("/api/servicing-preview") {
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """
+                {"quote":{"principalPesewas":1000000,"annualRatePercent":"24","termMonths":3,
+                 "frequency":"WEEKLY","method":"FLAT"},"disbursementDate":"2027-01-04",
+                 "asOf":"2027-01-18","policyVersion":"SRV-DEMO-01",
+                 "allocationOrder":["PENALTY","INTEREST","PRINCIPAL"],
+                 "surplus":"REJECT","earlySettlement":"REBATE_UNEARNED_INTEREST",
+                 "unearnedInterestRebateBps":10000,"paymentPesewas":6000}
+            """.trimIndent()
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.illustrativeOnly") { value(true) }
+            jsonPath("$.outstanding.principalPesewas") { value(1_000_000) }
+            jsonPath("$.outstanding.interestPesewas") { value(60_000) }
+            jsonPath("$.payment.appliedInterestPesewas") { value(5_000) }
+            jsonPath("$.payment.appliedPrincipalPesewas") { value(1_000) }
+            jsonPath("$.settlement.interestRebatePesewas") { value(50_000) }
+            jsonPath("$.settlementJournalBalanced") { value(true) }
+        }
+    }
     @Test fun noLegacyLoginOrBasicAuthentication() {
         mvc.post("/login").andExpect { status { isForbidden() } }
     }

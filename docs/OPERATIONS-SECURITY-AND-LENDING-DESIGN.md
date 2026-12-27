@@ -43,8 +43,8 @@ The proposed schema includes composite branch foreign keys, idempotency constrai
 
 ## Implementation order
 
-CURRENT: Responsive demo dashboard, interactive loan operations simulator, dated quotes and schedules, Export & Intelligence Center, Kotlin business rules, protected draft data model.
+CURRENT: V0.10 pure servicing engine (allocation, settlement, refinance, PAR, draft journals) plus the V0.9 phone identity hooks. Calculators do not post.
 
-NEXT: Identity/MFA and validated staff directory; staging database migration with correct RLS; authenticated customer/guarantor registration; persisted loan applications and independent approval events. Then signed loan policies, transactional disbursement, ledger-backed collections, collateral release, reconciliation, SMS, document storage and approved exports from real records.
+NEXT: Persist loan applications against a versioned product and servicing-policy snapshot, with distinct staff subjects on each approval. Then transactional journals behind FINANCIAL_POSTING_ENABLED. See docs/ROADMAP.md.
 
 No customer data, real SMS, disbursement or collections should be turned on in Railway before these controls are actually enforced.

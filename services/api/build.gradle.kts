@@ -5,7 +5,7 @@ plugins {
     id("io.spring.dependency-management") version "1.1.7"
 }
 group = "com.bluespark"
-version = "0.2.0"
+version = "0.10.0"
 java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }
 repositories { mavenCentral() }
 dependencies {

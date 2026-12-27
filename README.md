@@ -68,7 +68,17 @@ The Blue Spark Railway project runs a Next.js web service, Kotlin financial API,
 
 External SMS, banking, MoMo, storage and other third-party keys are not reused from other businesses or invented. Real customer data, SMS dispatch, disbursement and payment posting remain disabled until consent, security and financial controls have been implemented and tested.
 
-## V0.4 — Lending operations and secure financial domain
+## V0.10 — Servicing engine
+
+`services/api/src/main/kotlin/com/bluespark/finance/LoanServicing.kt` allocates receipts, prices early settlement, refinance and top-up, measures portfolio-at-risk, and builds balanced draft journals. Policies are arguments. No rate, fee or rebate is treated as a Blue Spark board decision, and no journal is written to PostgreSQL.
+
+- `POST /api/servicing-preview` on the Kotlin API, proxied by `POST /api/servicing`
+- Signed-in staff open `/staff/servicing`
+- Tests: `LoanServicingEngineTest` and the servicing case in `ApiSecurityTest`
+
+Track what is actually finished in `docs/COMPLETED-FEATURES.md`. Track what must still be true before a live loan in `docs/PRODUCTION-READINESS.md` and `docs/ROADMAP.md`.
+
+The older sections below describe the V0.4 preview. Where they disagree with V0.10 or with `docs/FOUNDATION-GATES.md`, the gates document wins. Login, SMS and financial posting remain off.
 
 **Interactive desktop/mobile workflow demonstration:** https://blue-spark-web-production.up.railway.app/operations
 
@@ -79,7 +89,7 @@ New Kotlin domain source:
 - services/api/src/main/kotlin/com/bluespark/domain/FinancialControls.kt — annual overdue-only penalty calculations and exact integer-pesewa double-entry validation.
 - services/api/src/main/kotlin/com/bluespark/domain/OperationalControls.kt — customer metadata and document checks, consent-based SMS outbox rules, arrears aging, and channel reconciliation.
 - services/api/src/main/kotlin/com/bluespark/finance/RepaymentScheduleEngine.kt — anchored dated schedules, original-disbursement-date weekly timing, exact principal/interest/remaining balances and totals.
-- services/api/src/main/kotlin/com/bluespark/security/ApiSecurity.kt — stateless deny-all-by-default Spring Security. Only demo health, quotes and schedules endpoints are public.
+- services/api/src/main/kotlin/com/bluespark/security/ApiSecurity.kt — stateless deny-all-by-default Spring Security. Public routes are health, illustrative quotes, schedules, penalty preview and servicing preview. Everything else is denied.
 
 The Loan Quotation Studio now supports an illustrative disbursement date and displays the exact contractual due dates, principal portions, interest portions, instalment amounts and running principal balances returned by the Kotlin API. All totals are reconciled in the browser before display.
 

@@ -1,26 +1,21 @@
-# Blue Spark foundation: activation gates
+# Blue Spark foundation gates
 
-This is a visible **development preview** with synthetic dashboard data and a public illustrative quotation endpoint only.
+**Version:** V0.10.0 · **Status:** development preview. Not authorised for live lending, SMS dispatch, or money movement.
 
-## Already designed
-- Mobile navigation, desktop sidebar, responsive tables, dark branded shell and charts.
-- Pure Kotlin interest calculations with BigDecimal and integer minor units.
-- Four weekly instalments per contractual month, sum-preserving allocation and validations.
-- Draft PostgreSQL structure for branches, customers, loan products, approvals, and ledger.
+## In the repository now
+- Separate company, staff and customer portals, with phone-normalised sign-in screens.
+- OIDC session, activation and recovery hooks. They stay closed until Blue Spark's own issuer, audience and session key are set in Railway.
+- Arkesel delivery hook with replay protection. Transport stays off until Blue Spark's own sender ID and credentials exist.
+- Staging PostgreSQL identity, registration and phone schema, exercised only in CI.
+- Integer-pesewa quotes, dated schedules, penalties, collections lifecycle and maker-checker rules.
+- V0.10 servicing engine: horizontal allocation, partial receipts, rejected or suspense overpayments, contractual and rebated early settlement, reducing-balance accrual, refinance and top-up cash identity, portfolio-at-risk, and balanced draft journals. Nothing is posted.
 
-## NOT operational
-- Staff identity or MFA, authorization, secure sessions, branch isolation.
-- Loan origination, final approvals, disbursement, collections, collateral handling.
-- Real dashboard data, messaging, file uploads, reconciliation, real reporting.
-- Database migrations and loan ledger (SQL file is illustrative only).
+## Still required before any live loan
+1. Company-owned identity provider, first administrator, MFA for staff, and a proven activation and recovery drill.
+2. Approved product catalogue: rates, fees, penalties, allocation order and settlement rules. The software must not invent these.
+3. Reviewed staging migration, row-level security, and a transactional ledger that posts the draft journals atomically.
+4. Blue Spark Arkesel account. Do not reuse another company's SMS credentials.
+5. Backups, a tested restore, and an independent security review.
+6. Confirmation of the Ghanaian licensing, disclosure, penalty and data-protection rules that apply to this institution.
 
-## Launch requirements
-1. Confirm business and Ghana licensing/regulatory rules, including annual rate and penalty treatment.
-2. Protect the source repository; never store credentials or customer PII.
-3. Implement authentication/MFA, authorized branch access, independent maker-checker approvals and audit.
-4. Complete transactional PostgreSQL ledger, idempotent posting, reversal and reconciliation invariants.
-5. Implement document privacy, safe SMS outbox, backups and tested restore drills.
-6. Independent security review, verified migration plan, load/concurrency tests, and user acceptance.
-7. Keep SMS and all money movement turned off until policies, provider keys and UAT are completed.
-
-Railway environment is named production by default; this does not signify production readiness.
+See `docs/ROADMAP.md`, `docs/COMPLETED-FEATURES.md` and `docs/PRODUCTION-READINESS.md`.

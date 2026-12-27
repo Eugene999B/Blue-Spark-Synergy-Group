@@ -29,7 +29,7 @@ class ApiSecurity {
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests { auth ->
                 auth.requestMatchers(HttpMethod.GET, "/api/health").permitAll()
-                auth.requestMatchers(HttpMethod.POST, "/api/quotes", "/api/schedules", "/api/penalty-preview").permitAll()
+                auth.requestMatchers(HttpMethod.POST, "/api/quotes", "/api/schedules", "/api/penalty-preview", "/api/servicing-preview").permitAll()
                 auth.anyRequest().denyAll()
             }
         return http.build()
