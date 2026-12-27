@@ -5,7 +5,7 @@ import {NextRequest,NextResponse} from "next/server";
 import {STAFF_ORIGIN,CUSTOMER_ORIGIN} from "./portal-origins";
 
 export type Audience="staff"|"customer";
-type Config={audience:Audience;origin:string;issuer:string;clientId:string;clientSecret:string;apiAudience:string;key:Buffer;api:string};
+type Config={audience:Audience;origin:string;issuer:string;clientId:string;clientSecret:string;apiAudience:string;key:Buffer;api:string;activationUrl:string;recoveryUrl:string};
 type LoginState={state:string;nonce:string;verifier:string;phone:string;expires:number};
 type Session={accessToken:string;subject:string;expires:number};
 export const LOGIN_ERROR="Unable to sign in. Contact Blue Spark.";
@@ -19,7 +19,9 @@ function config(a:Audience):Config{
  const api=process.env.BLUE_SPARK_API_URL||"",key=Buffer.from(process.env.BLUE_SPARK_SESSION_KEY||"","base64");
  if(process.env.BLUE_SPARK_IDENTITY_ENABLED!=="true"||!issuer.startsWith("https://")||!clientId||!clientSecret||!apiAudience||!api||key.length!==32)throw Error("Identity unavailable");
  const u=new URL(issuer);if(u.username||u.password||u.search||u.hash)throw Error("Invalid issuer");
- return {audience:a,origin:originOf(a),issuer,clientId,clientSecret,apiAudience,key,api:api.replace(/\/$/,"")};
+ const ownedUrl=(value:string|undefined)=>{if(!value)throw Error("Identity recovery unavailable");const link=new URL(value);if(link.protocol!=="https:"||link.origin!==u.origin||link.username||link.password||link.hash)throw Error("Invalid identity flow URL");return link.href;};
+ const activationUrl=ownedUrl(process.env[prefix+"ACTIVATION_URL"]),recoveryUrl=ownedUrl(process.env[prefix+"RECOVERY_URL"]);
+ return {audience:a,origin:originOf(a),issuer,clientId,clientSecret,apiAudience,key,api:api.replace(/\/$/,""),activationUrl,recoveryUrl};
 }
 export function normalizePhone(raw:string){const s=raw.trim().replace(/[ -]/g,"");const p=s.startsWith("0")?"+233"+s.slice(1):s.startsWith("233")?"+"+s:s;if(!/^\+233[235][0-9]{8}$/.test(p))throw Error("Invalid phone");return p;}
 const rand=()=>randomBytes(32).toString("base64url");
@@ -71,7 +73,7 @@ export async function callback(a:Audience,req:NextRequest){
   if(!token.ok)throw Error("Token exchange failed");const body=await token.json();
   if(typeof body.id_token!=="string"||typeof body.access_token!=="string"||body.token_type?.toLowerCase()!=="bearer"||!Number.isFinite(body.expires_in)||body.expires_in<=0)throw Error("Invalid tokens");
   const {payload}=await jwtVerify(body.id_token,createRemoteJWKSet(new URL(d.jwks_uri)),{issuer:cfg.issuer,audience:cfg.clientId,algorithms:["RS256","ES256"],requiredClaims:["exp","iat","sub","nonce"]});
-  if(payload.nonce!==saved.nonce||typeof payload.sub!=="string"||payload.phone_number_verified!==true||typeof payload.phone_number!=="string"||normalizePhone(payload.phone_number)!==saved.phone||(Array.isArray(payload.aud)&&payload.aud.length>1&&payload.azp!==cfg.clientId)||(payload.azp&&payload.azp!==cfg.clientId))throw Error("Phone verification failed");
+  if(!Array.isArray(payload.amr)||!payload.amr.some(x=>x==="pwd"||x==="password")||payload.nonce!==saved.nonce||typeof payload.sub!=="string"||payload.phone_number_verified!==true||typeof payload.phone_number!=="string"||normalizePhone(payload.phone_number)!==saved.phone||(Array.isArray(payload.aud)&&payload.aud.length>1&&payload.azp!==cfg.clientId)||(payload.azp&&payload.azp!==cfg.clientId))throw Error("Phone verification failed");
   const p=await profile(cfg,body.access_token);if(p.subject!==payload.sub)throw Error("Subject mismatch");
   const ttl=Math.min(900,Math.floor(body.expires_in));if(ttl<1)throw Error("Expired");
   const raw=seal(cfg,"session",{accessToken:body.access_token,subject:payload.sub,expires:Date.now()+ttl*1000});if(raw.length>3800)throw Error("Session oversized");
@@ -80,3 +82,5 @@ export async function callback(a:Audience,req:NextRequest){
 }
 export async function getSession(a:Audience){try{const cfg=config(a),jar=await cookies(),s=open<Session>(cfg,"session",jar.get(sessionCookie(a))?.value);if(Date.now()>=s.expires||typeof s.accessToken!=="string")return null;const p=await profile(cfg,s.accessToken);if(p.subject!==s.subject)return null;return {profile:p,token:s.accessToken,api:cfg.api};}catch{return null;}}
 export function logout(a:Audience,req:NextRequest){if(req.headers.get("origin")!==originOf(a))return new NextResponse("Forbidden",{status:403});const r=NextResponse.redirect(originOf(a)+"/"+a+"/login",303);r.cookies.set(sessionCookie(a),"",{...cookieOptions,maxAge:0});r.cookies.set(loginCookie(a),"",{...cookieOptions,maxAge:0});r.headers.set("Cache-Control","no-store");return r;}
+
+export function accountSetup(a:Audience,kind:"activation"|"recovery"){try{const cfg=config(a);const r=NextResponse.redirect(kind==="activation"?cfg.activationUrl:cfg.recoveryUrl,302);r.headers.set("Cache-Control","no-store");r.headers.set("Referrer-Policy","no-referrer");return r;}catch{return failure(a);}}

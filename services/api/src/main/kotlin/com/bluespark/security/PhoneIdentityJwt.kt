@@ -9,9 +9,10 @@ import org.springframework.security.oauth2.jwt.Jwt
 class PhoneIdentityJwt(private val issuer:String,private val audience:String,private val forbiddenAudience:String?=null):OAuth2TokenValidator<Jwt>{
  override fun validate(token:Jwt):OAuth2TokenValidatorResult {
   val phone=token.getClaimAsString("phone_number")
+  val amr=token.getClaimAsStringList("amr").orEmpty()
   return if(token.issuer?.toString()==issuer && audience in token.audience && (forbiddenAudience==null||forbiddenAudience !in token.audience) && !token.subject.isNullOrBlank() &&
-   token.claims["phone_number_verified"]==true && phone!=null && phone.matches(Regex("^\\+233[235][0-9]{8}$")))
+   amr.any{it=="pwd"||it=="password"} && token.claims["phone_number_verified"]==true && phone!=null && phone.matches(Regex("^\\+233[235][0-9]{8}$")))
    OAuth2TokenValidatorResult.success()
-  else OAuth2TokenValidatorResult.failure(OAuth2Error("phone_identity_required","Verified phone identity required",null))
+  else OAuth2TokenValidatorResult.failure(OAuth2Error("phone_identity_required","Verified phone and password authentication required",null))
  }
 }
