@@ -171,8 +171,7 @@ export async function renderDocx(s:Selection):Promise<Uint8Array>{
    words.push(wParagraph(d.description),wParagraph(d.rows.length+" selected demonstration records  •  "+s.filters.from+" - "+s.filters.to));
    words.push(wTable(d));
  }
- const section='<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="950" w:right="850" w:bottom="1000" w:left="850"/>'+
- '<w:footerReference w:type="default" r:id="rId1"/></w:sectPr>';
+ const section='<w:sectPr><w:footerReference w:type="default" r:id="rId1"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="950" w:right="850" w:bottom="1000" w:left="850"/></w:sectPr>';
  const docXml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
  '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'+
  words.join("")+section+'</w:body></w:document>';
@@ -252,7 +251,7 @@ export async function renderPdf(s:Selection):Promise<Uint8Array>{
   const slices:Column[][]=[];for(let j=0;j<other.length;j+=5)slices.push([...keys,...other.slice(j,j+5)]);
   if(!slices.length)slices.push(keys);
   for(const [chunk,group] of slices.entries()){
-   if(group>0){newPage("REGISTER "+(index+1)+" / CONTINUED");title(d.title.toUpperCase());}
+   if(chunk>0){newPage("REGISTER "+(index+1)+" / CONTINUED");title(d.title.toUpperCase());}
    text("COLUMNS "+(chunk+1)+" OF "+slices.length,margin,y-2,8,true,blue);y-=26;
    const usable=W-2*margin,cellWidth=usable/group.length;
    const paintHead=()=>{box(margin,y-25,usable,27,blue);group.forEach((col,j)=>{
