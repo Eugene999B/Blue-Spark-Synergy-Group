@@ -20,6 +20,16 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run build
+      - name: Verify report formats and archive integrity against built server
+        run: |
+          BLUE_SPARK_MODE=development REAL_CUSTOMER_DATA_ENABLED=false FINANCIAL_POSTING_ENABLED=false npm run start > /tmp/blue-spark-web.log 2>&1 &
+          APP_PID=$!
+          trap 'kill "$APP_PID" || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/exports >/dev/null; then break; fi
+            sleep 1
+          done
+          npm run test:exports
   api:
     runs-on: ubuntu-latest
     defaults:
