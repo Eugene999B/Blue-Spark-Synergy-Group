@@ -8,7 +8,7 @@ export const dynamic="force-dynamic";
 export const maxDuration=60;
 
 const noStore={"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow"};
-const permitted=()=>process.env.BLUE_SPARK_MODE==="development" &&
+const permitted=()=>!process.env.RAILWAY_SERVICE_NAME && process.env.BLUE_SPARK_FIXTURE_TESTS==="true" && process.env.BLUE_SPARK_MODE==="development" &&
  process.env.REAL_CUSTOMER_DATA_ENABLED==="false" && process.env.FINANCIAL_POSTING_ENABLED==="false";
 const fail=(reason:string,status:number)=>NextResponse.json({error:reason,synthetic:true},{status,headers:noStore});
 function payload(input:unknown):ExportRequest{

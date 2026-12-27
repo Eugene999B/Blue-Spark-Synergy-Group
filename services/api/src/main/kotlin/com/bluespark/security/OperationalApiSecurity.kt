@@ -4,6 +4,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.core.annotation.Order
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter
 import org.springframework.http.HttpMethod
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
@@ -21,7 +25,7 @@ import org.springframework.security.web.SecurityFilterChain
 @Configuration
 @EnableWebSecurity
 @ConditionalOnProperty(prefix="blue-spark.operations",name=["enabled"],havingValue="true")
-class OperationalApiSecurity(private val env: Environment) {
+class OperationalApiSecurity(private val env: Environment,private val jdbc:JdbcTemplate,private val transactions:TransactionTemplate) {
     @Bean
     fun staffJwtDecoder(): JwtDecoder {
         val issuer=env.getProperty("BLUE_SPARK_OIDC_ISSUER")?.trim().orEmpty()
@@ -31,13 +35,20 @@ class OperationalApiSecurity(private val env: Environment) {
             "Company-owned OIDC issuer and Blue Spark audience must be configured before operational access"
         }
         val decoder=NimbusJwtDecoder.withIssuerLocation(issuer).build()
-        decoder.setJwtValidator(DelegatingOAuth2TokenValidator(
-            JwtValidators.createDefaultWithIssuer(issuer),
-            StaffJwtRequirements(issuer,audience)
+        if(env.getProperty("blue-spark.operations.phone-identity-enabled",Boolean::class.java,false)){
+            val customerAudience=env.getRequiredProperty("BLUE_SPARK_CUSTOMER_OIDC_AUDIENCE")
+            require(customerAudience!=audience)
+            decoder.setJwtValidator(DelegatingOAuth2TokenValidator(
+                JwtValidators.createDefaultWithIssuer(issuer),StaffJwtRequirements(issuer,audience),
+                PhoneIdentityJwt(issuer,audience,customerAudience)
+            ))
+        }else decoder.setJwtValidator(DelegatingOAuth2TokenValidator(
+            JwtValidators.createDefaultWithIssuer(issuer), StaffJwtRequirements(issuer,audience)
         ))
         return decoder
     }
     @Bean
+    @Order(2)
     fun operationsSecurityChain(http: HttpSecurity): SecurityFilterChain {
         http.csrf{it.disable()}
             .httpBasic{it.disable()}
@@ -50,6 +61,8 @@ class OperationalApiSecurity(private val env: Environment) {
                 auth.requestMatchers("/api/staff/**").authenticated()
                 auth.anyRequest().denyAll()
             }.oauth2ResourceServer{it.jwt{}}
+        if(env.getProperty("blue-spark.operations.phone-identity-enabled",Boolean::class.java,false))
+            http.addFilterAfter(StaffPhoneLinkGuard(jdbc,transactions,env),BearerTokenAuthenticationFilter::class.java)
         return http.build()
     }
 }

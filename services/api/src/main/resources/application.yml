@@ -15,6 +15,8 @@ spring:
 blue-spark:
   operations:
     enabled: false
+    phone-identity-enabled: false
+    customer-registration-enabled: false
   safety:
     real-data-enabled: false
     financial-posting-enabled: false

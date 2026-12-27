@@ -57,3 +57,11 @@ assert.deepEqual(await probe(customer,"/settings","POST"),{status:409,location:u
 assert.equal((await probe(customer,"/api/exports")).status,404);
 assert.deepEqual(await probe(staff,"/customer/login?token=demo"),{status:302,location:"https://"+customer+"/customer/login"});
 console.log("PASS distinct portal origins, POST refusal, private export boundary and query stripping");
+
+// Public Railway-origin requests cannot access the synthetic modules or export endpoint.
+assert.equal((await probe(staff,"/api/exports")).status,404);
+assert.deepEqual(await probe(staff,"/staff/demo"),{status:302,location:"https://"+staff+"/staff/account"});
+assert.equal((await probe(staff,"/staff/account")).status,307);
+assert.equal((await probe(customer,"/customer/portal")).status,307);
+assert.equal((await probe(staff,"/staff/auth/start","POST")).status,303);
+console.log("PASS public samples removed, protected accounts require a session, unavailable identity fails closed");

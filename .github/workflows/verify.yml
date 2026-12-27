@@ -25,7 +25,7 @@ jobs:
       - run: npm run build
       - name: Verify report formats and archive integrity against built server
         run: |
-          BLUE_SPARK_MODE=development REAL_CUSTOMER_DATA_ENABLED=false FINANCIAL_POSTING_ENABLED=false npm run start > /tmp/blue-spark-web.log 2>&1 &
+          BLUE_SPARK_FIXTURE_TESTS=true BLUE_SPARK_MODE=development REAL_CUSTOMER_DATA_ENABLED=false FINANCIAL_POSTING_ENABLED=false npm run start > /tmp/blue-spark-web.log 2>&1 &
           APP_PID=$!
           trap 'kill "$APP_PID" || true' EXIT
           for i in $(seq 1 30); do
@@ -82,3 +82,7 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -f database/staging/002_customer_registration.sql
           psql -v ON_ERROR_STOP=1 -f database/staging/verify_registration.sql
+      - name: Verify phone identity linking and isolation
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/staging/003_phone_identity.sql
+          psql -v ON_ERROR_STOP=1 -f database/staging/verify_phone_identity.sql
