@@ -116,6 +116,41 @@ class LoanLifecycleTest {
         val paid=engine.recordCollection(dis,cashier,4,Channel.MOMO,"MOMO-DEMO-55555",1_060_000,eventAt)
         assertFailsWith<IllegalArgumentException>{engine.close(paid,treasury,paid.version,eventAt)}
     }
+    @Test fun `independent collateral refund completes collateral liability before closure`() {
+        val original=engine.draft(originator,branch,customer,1_000_000,1_060_000,
+            "Trade working capital","POLICY-2026-1",cashCollateralHeldPesewas=40_000)
+        val b=engine.submit(original,originator,0,eventAt)
+        val c=engine.branchReview(b,manager,1,"Branch assessment completed",eventAt)
+        val d=engine.headOfficeReview(c,head,2,true,"Approved subject to collateral",eventAt)
+        val e=engine.registerDisbursement(d,cashier,3,"BANK-DEMO-60001",eventAt)
+        val f=engine.recordCollection(e,cashier,4,Channel.MOMO,"MOMO-DEMO-60001",1_060_000,eventAt)
+        val pending=engine.requestCollateralRefund(f,treasury,5,40_000,"Collateral fully refundable",eventAt)
+        assertEquals(40_000L,pending.cashCollateralHeldPesewas)
+        assertFailsWith<IllegalArgumentException>{engine.close(pending,treasury,pending.version,eventAt)}
+        val requestId=pending.collateralRefunds.single().id
+        val signed=engine.approveCollateralRefund(pending,head2,pending.version,requestId,eventAt)
+        assertEquals(CollateralRefundState.APPROVED,signed.collateralRefunds.single().state)
+        assertEquals(40_000L,signed.cashCollateralHeldPesewas)
+        val recorded=engine.confirmCollateralRefund(signed,cashier,signed.version,requestId,"RFND-DEMO-60001",eventAt)
+        assertEquals(0L,recorded.cashCollateralHeldPesewas)
+        assertEquals(CollateralRefundState.CONFIRMED,recorded.collateralRefunds.single().state)
+        assertEquals(LoanState.CLOSED,engine.close(recorded,treasury,recorded.version,eventAt).state)
+    }
+    @Test fun `uncleared cheques reserve available obligation and can be rejected`() {
+        val original=disbursed()
+        val pending=engine.recordCollection(original,cashier,original.version,Channel.CHEQUE,
+            "CHK-DEMO-70001",600_000,eventAt)
+        assertFailsWith<IllegalArgumentException>{
+            engine.recordCollection(pending,cashier,pending.version,Channel.MOMO,"MOMO-DEMO-70002",500_000,eventAt)
+        }
+        val rejected=engine.rejectUnclearedCheque(pending,treasury,pending.version,
+            pending.collections.single().id,"Cheque returned unpaid by bank",eventAt)
+        assertEquals(0L,rejected.collectedPesewas)
+        assertEquals(CollectionState.REVERSED,rejected.collections.single().state)
+        val posted=engine.recordCollection(rejected,cashier,rejected.version,Channel.MOMO,
+            "MOMO-DEMO-70002",500_000,eventAt)
+        assertEquals(500_000L,posted.collectedPesewas)
+    }
     @Test fun `invalid roles and amounts are rejected`() {
         assertFailsWith<IllegalArgumentException>{engine.draft(manager,branch,customer,100,100,"Working capital","POLICY-2026-1")}
         assertFailsWith<IllegalArgumentException>{engine.draft(originator,branch,customer,0,100,"Working capital","POLICY-2026-1")}
