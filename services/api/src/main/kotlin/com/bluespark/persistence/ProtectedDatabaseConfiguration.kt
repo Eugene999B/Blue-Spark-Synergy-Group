@@ -32,6 +32,8 @@ class ProtectedDatabaseConfiguration(private val env:Environment){
   config.jdbcUrl=url
   config.username=user
   config.password=password
+  // Database login must be granted membership in this restricted, non-owner role.
+  config.connectionInitSql="SET ROLE blue_spark_app"
   config.maximumPoolSize=5
   config.minimumIdle=0
   config.connectionTimeout=10000
