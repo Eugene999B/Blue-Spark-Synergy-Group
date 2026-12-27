@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0",
     "typecheck": "tsc --noEmit",
-    "test:exports": "node --test tests/exports.test.cjs"
+    "test:exports": "node tests/exports-smoke.mjs"
   },
   "dependencies": {
     "jszip": "3.10.2",
