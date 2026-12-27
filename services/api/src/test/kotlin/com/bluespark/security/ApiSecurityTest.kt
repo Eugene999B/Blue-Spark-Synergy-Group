@@ -36,6 +36,20 @@ class ApiSecurityTest(@Autowired val mvc: MockMvc) {
             jsonPath("$.instalments.length()") { value(12) }
         }
     }
+    @Test fun annualPenaltyPreviewIsAvailableWithoutMutatingAccounts() {
+        mvc.post("/api/penalty-preview") {
+            contentType = org.springframework.http.MediaType.APPLICATION_JSON
+            content = """
+                {"policyVersion":"DEMO-PEN-2026","annualRatePercent":12,
+                 "graceDays":2,"overduePesewas":100000,
+                 "dueDate":"2026-12-15","assessmentDate":"2026-12-27"}
+            """.trimIndent()
+        }.andExpect {
+            status { isOk() }
+            jsonPath("$.penaltyPesewas") { value(329) }
+            jsonPath("$.illustrativeOnly") { value(true) }
+        }
+    }
     @Test fun noLegacyLoginOrBasicAuthentication() {
         mvc.post("/login").andExpect { status { isForbidden() } }
     }
