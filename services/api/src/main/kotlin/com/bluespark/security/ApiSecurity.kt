@@ -1,5 +1,6 @@
 package com.bluespark.security
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
@@ -16,6 +17,7 @@ import org.springframework.security.web.SecurityFilterChain
  */
 @Configuration
 @EnableWebSecurity
+@ConditionalOnProperty(prefix="blue-spark.operations",name=["enabled"],havingValue="false",matchIfMissing=true)
 class ApiSecurity {
     @Bean
     fun apiChain(http: HttpSecurity): SecurityFilterChain {
