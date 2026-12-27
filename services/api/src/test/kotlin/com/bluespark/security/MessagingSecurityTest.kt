@@ -16,7 +16,7 @@ class MessagingSecurityTest {
     SmsPurpose.CUSTOMER_LOGIN_OTP,"Your one-time verification code is 123456",now,false,UUID.randomUUID())
   assertEquals(base,policy.validate(base))
   assertFailsWith<IllegalArgumentException>{policy.validate(base.copy(purpose=SmsPurpose.PAYMENT_DUE))}
-  assertEquals(" +23".trim()+"••••67",policy.redactPhone(base.destinationE164))
+  assertEquals("+233••••67",policy.redactPhone(base.destinationE164))
   assertFailsWith<IllegalArgumentException>{policy.validate(base.copy(destinationE164="0501234567"))}
  }
  @Test fun webhookHmacCannotBeReplayedOrModified(){
