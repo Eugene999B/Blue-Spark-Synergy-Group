@@ -15,13 +15,13 @@ const money=(v:number)=>"GHS "+fixed(v);
 const human=(v:unknown,type:Column["type"])=>type==="money"?money(Number(v)||0):label(v);
 const flat=(v:unknown)=>String(v??"").replace(/\r?\n/g," ").slice(0,500);
 const safeCell=(value:unknown)=>{const s=flat(value);return /^[\s]*[=+\-@\t\r\n]/.test(s)?"'"+s:s};
-const csvCell=(value:unknown)=>'"'+safeCell(value).replace(/"/g,'""')+'"';
+const csvCell=(value:unknown,trustedNumeric=false)=>'"'+(trustedNumeric&&typeof value==="number"&&Number.isFinite(value)?String(value):safeCell(value)).replace(/"/g,'""')+'"';
 const slug=(v:string)=>v.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,54)||"report";
 const nowLabel=()=>new Date().toISOString().replace("T"," ").slice(0,19)+" UTC";
 const buffer=(v:Uint8Array|Buffer|string):Uint8Array=>typeof v==="string"?new TextEncoder().encode(v):new Uint8Array(v);
 function csvFor(dataset:Dataset){
  const header=dataset.columns.map(c=>csvCell(c.label)).join(",");
- const rows=dataset.rows.map(r=>dataset.columns.map(c=>csvCell(typeof r[c.key]==="number"?r[c.key]:safeCell(r[c.key]))).join(","));
+ const rows=dataset.rows.map(r=>dataset.columns.map(c=>csvCell(r[c.key],c.type==="money"||c.type==="number")).join(","));
  return "\ufeff"+[header,...rows].join("\r\n")+"\r\n";
 }
 function sanitizedName(d:Dataset){return d.title.replace(/[*?:\\/\[\]]/g," ").trim().slice(0,31)||"Data";}
