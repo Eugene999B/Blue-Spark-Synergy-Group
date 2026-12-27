@@ -49,3 +49,32 @@ jobs:
         with:
           gradle-version: '8.14'
       - run: gradle test --no-daemon
+
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: bluespark_staging
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bluespark_staging"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: bluespark_staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create staging schema (isolated CI Postgres only)
+        run: psql -v ON_ERROR_STOP=1 -f database/staging/001_identity_customer_security.sql
+      - name: Verify branch isolation, OTP privacy and default-deny grants
+        run: psql -v ON_ERROR_STOP=1 -f database/staging/verify_branch_isolation.sql
