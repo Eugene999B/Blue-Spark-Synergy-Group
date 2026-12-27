@@ -74,7 +74,7 @@ class LoanLifecycleTest {
         assertFailsWith<IllegalArgumentException>{
             engine.recordCollection(b,cashier,b.version,Channel.MOMO,"tx-demo-11111",12300,eventAt)
         }
-        assertEquals(12300,b.collectedPesewas)
+        assertEquals(12_300L,b.collectedPesewas)
     }
     @Test fun `uncleared cheque is pending and independent treasury approval applies it`() {
         val a=disbursed()
@@ -83,8 +83,8 @@ class LoanLifecycleTest {
         assertEquals(CollectionState.PENDING_CLEARANCE,b.collections.single().state)
         assertFailsWith<IllegalArgumentException>{engine.close(b,treasury,b.version,eventAt)}
         val t=engine.clearCheque(b,treasury,b.version,b.collections.single().id,eventAt)
-        assertEquals(25000,t.collectedPesewas)
-        assertEquals(1_035_000,t.outstandingPesewas)
+        assertEquals(25_000L,t.collectedPesewas)
+        assertEquals(1_035_000L,t.outstandingPesewas)
         assertFailsWith<IllegalArgumentException>{engine.clearCheque(t,treasury,t.version,t.collections.single().id,eventAt)}
     }
     @Test fun `collection cannot overpay contracted obligation`() {
@@ -100,9 +100,9 @@ class LoanLifecycleTest {
         val p=paid.collections.single()
         assertFailsWith<IllegalArgumentException>{engine.approveReversal(paid,head2,paid.version,p.id,eventAt)}
         val request=engine.requestReversal(paid,cashier,paid.version,p.id,"Duplicate banking settlement reversed",eventAt)
-        assertEquals(30000,request.collectedPesewas)
+        assertEquals(30_000L,request.collectedPesewas)
         val approved=engine.approveReversal(request,head2,request.version,p.id,eventAt)
-        assertEquals(0,approved.collectedPesewas)
+        assertEquals(0L,approved.collectedPesewas)
         assertEquals(CollectionState.REVERSED,approved.collections.single().state)
         assertEquals(head2.id,approved.collections.single().reversedBy)
         assertFailsWith<IllegalArgumentException>{engine.approveReversal(approved,head2,approved.version,p.id,eventAt)}
