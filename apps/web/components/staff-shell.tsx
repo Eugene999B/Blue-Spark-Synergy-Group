@@ -13,7 +13,7 @@ import "./staff-shell.css";
 type NavigationItem={label:string;href:string;icon:typeof House;tip?:string};
 const groups:{name:string;items:NavigationItem[]}[]=[
  {name:"COMMAND",items:[
-  {label:"Executive dashboard",href:"/",icon:LayoutDashboard},
+  {label:"Executive dashboard",href:"/staff/demo",icon:LayoutDashboard},
   {label:"Loan operations",href:"/operations",icon:ClipboardCheck},
   {label:"Approvals",href:"/workspace/approvals",icon:BadgeCheck},
   {label:"Customers & KYC",href:"/workspace/customers",icon:Users},
@@ -45,7 +45,7 @@ const groups:{name:string;items:NavigationItem[]}[]=[
 const all=groups.flatMap(g=>g.items);
 export default function StaffShell({children}:{children:React.ReactNode}){
  const path=usePathname()||"/";
- const isPublic=path==="/staff/login"||path.startsWith("/customer")||path==="/setup"||path==="/staff/activate";
+ const isPublic=path==="/"||path==="/staff/login"||path.startsWith("/customer")||path==="/setup"||path==="/staff/activate";
  const [open,setOpen]=useState(false),[compact,setCompact]=useState(false),[filter,setFilter]=useState("");
  useEffect(()=>{setOpen(false);},[path]);
  if(isPublic)return <>{children}</>;
@@ -54,7 +54,7 @@ export default function StaffShell({children}:{children:React.ReactNode}){
  return <div className={"bs-layout "+(compact?"bs-compact":"")}>
   <div className={"bs-mobile-screen "+(open?"bs-mobile-show":"")} onClick={()=>setOpen(false)} aria-hidden="true"/>
   <aside className={"bs-side "+(open?"bs-side-open":"")} aria-label="Staff workspace navigation">
-   <div className="bs-side-header"><Link href="/" className="bs-logo"><span className="bs-logo-star">✦</span><span className="bs-logo-wordmark"><strong>BLUE SPARK</strong><small>SYNERGY GROUP</small></span></Link>
+   <div className="bs-side-header"><Link href="/staff/demo" className="bs-logo"><img src="/logo-official.svg" alt="" style={{width:48,height:36,objectFit:"contain"}}/><span className="bs-logo-wordmark"><strong>BLUE SPARK</strong><small>SYNERGY GROUP</small></span></Link>
     <button className="bs-side-close" aria-label="Close navigation" onClick={()=>setOpen(false)}><X size={20}/></button>
     <button className="bs-side-collapse" aria-label={compact?"Expand sidebar":"Collapse sidebar"} onClick={()=>setCompact(x=>!x)}>{compact?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>
    </div>
@@ -74,7 +74,7 @@ export default function StaffShell({children}:{children:React.ReactNode}){
    <div className="bs-page">{children}</div>
   </div>
   <nav className="bs-mobile-tabs" aria-label="Mobile quick navigation">
-   {[{href:"/",label:"Home",icon:House},{href:"/workspace/customers",label:"Customers",icon:Users},{href:"/operations",label:"Loans",icon:ClipboardCheck},{href:"/exports",label:"Exports",icon:FileSpreadsheet},{href:"/settings",label:"Settings",icon:Settings2}].map(i=><Link key={i.href} href={i.href} className={path===i.href?"bs-tab-active":""}><i.icon size={20}/><span>{i.label}</span></Link>)}
+   {[{href:"/staff/demo",label:"Home",icon:House},{href:"/workspace/customers",label:"Customers",icon:Users},{href:"/operations",label:"Loans",icon:ClipboardCheck},{href:"/exports",label:"Exports",icon:FileSpreadsheet},{href:"/settings",label:"Settings",icon:Settings2}].map(i=><Link key={i.href} href={i.href} className={path===i.href?"bs-tab-active":""}><i.icon size={20}/><span>{i.label}</span></Link>)}
   </nav>
  </div>;
 }

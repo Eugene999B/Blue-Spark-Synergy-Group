@@ -189,6 +189,7 @@ class LoanLifecycle {
                         explanation: String, at: Instant = Instant.now()): LoanRecord {
         checkVersion(loan, expectedVersion);role(actor,StaffRole.CASHIER);sameBranch(actor,loan)
         val payment=loan.collections.singleOrNull { it.id == paymentId } ?: throw IllegalArgumentException("Collection not found")
+        require(loan.state == LoanState.DISBURSED && loan.collateralRefunds.isEmpty()) { "Reversal requires an open loan without collateral refund activity; escalate exceptions for controlled correction" }
         require(payment.state == CollectionState.POSTED && payment.reversalRequestedBy == null) { "Posted and unreversed collection required" }
         val updated=loan.copy(collections=loan.collections.map {
             if(it.id==paymentId)it.copy(reversalRequestedBy=actor.id,reason=reason(explanation)) else it
@@ -200,7 +201,7 @@ class LoanLifecycle {
                         at: Instant = Instant.now()): LoanRecord {
         checkVersion(loan, expectedVersion);role(actor,StaffRole.HEAD_OFFICE)
         val payment=loan.collections.singleOrNull { it.id == paymentId } ?: throw IllegalArgumentException("Collection not found")
-        require(loan.state == LoanState.DISBURSED && payment.state == CollectionState.POSTED &&
+        require(loan.state == LoanState.DISBURSED && loan.collateralRefunds.isEmpty() && payment.state == CollectionState.POSTED &&
             payment.reversalRequestedBy != null && actor.id != payment.reversalRequestedBy &&
             actor.id != payment.submittedBy) { "Independent Head Office approval is required for reversal" }
         val updated=loan.copy(collections=loan.collections.map {
@@ -217,6 +218,7 @@ class LoanLifecycle {
         require(loan.state==LoanState.DISBURSED && loan.outstandingPesewas==0L) {
             "Collateral refund requires settled loan obligation"
         }
+        require(loan.collections.none { it.state == CollectionState.POSTED && it.reversalRequestedBy != null }) { "Resolve outstanding collection reversal requests before a refund" }
         require(amountPesewas>0 && amountPesewas<=loan.cashCollateralHeldPesewas) { "Invalid collateral refund amount" }
         val pending=loan.collateralRefunds.filter { it.state!=CollateralRefundState.CONFIRMED }
             .fold(0L){sum,r->Math.addExact(sum,r.amountPesewas)}
@@ -245,6 +247,7 @@ class LoanLifecycle {
                                 at: Instant = Instant.now()): LoanRecord {
         checkVersion(loan,expectedVersion);role(actor,StaffRole.CASHIER);sameBranch(actor,loan)
         val req=loan.collateralRefunds.singleOrNull { it.id==requestId } ?: throw IllegalArgumentException("Refund request not found")
+        require(loan.state==LoanState.DISBURSED && loan.outstandingPesewas==0L) { "Loan must still be settled before refund confirmation" }
         require(req.state==CollateralRefundState.APPROVED && req.approvedBy!=null &&
             actor.id!=req.approvedBy && actor.id!=req.requestedBy) { "Cashier must confirm a separately approved refund" }
         val ref=paymentReference.trim()
@@ -265,6 +268,7 @@ class LoanLifecycle {
         require(loan.state == LoanState.DISBURSED) { "Only disbursed loans can close" }
         require(loan.outstandingPesewas == 0L) { "Unsettled obligation prevents closure" }
         require(loan.cashCollateralHeldPesewas == 0L) { "Collateral balance must be fully applied or refunded" }
+        require(loan.collections.none { it.state == CollectionState.POSTED && it.reversalRequestedBy != null }) { "Pending reversal prevents closure" }
         require(loan.collections.none { it.state == CollectionState.PENDING_CLEARANCE }) { "Uncleared cheques prevent closure" }
         return append(loan,actor,Decision.CLOSED,at,"Full settlement verified",LoanState.CLOSED)
     }

@@ -3,3 +3,5 @@
 @media(max-width:770px){.auth-shell{display:block}.auth-art{min-height:auto;padding:20px 24px 28px}.auth-graphic{display:none}.auth-marketing h1{font-size:31px;margin:15px 0}.auth-marketing>p:last-child{font-size:11px}.auth-art footer{display:none}.auth-side{min-height:70vh;padding:22px 24px}.auth-form-wrap{padding:34px 0}.auth-top-links>span{font-size:8px}}
 @media(max-width:420px){.auth-art{padding:20px 18px 25px}.auth-side{padding:17px}.auth-marketing h1{font-size:29px}.auth-form-wrap h2{font-size:27px}.auth-form-wrap{padding:25px 0}.auth-top-links>span{font-size:7px}.auth-bottom{flex-wrap:wrap}.auth-input{min-height:48px}}
 @media(prefers-reduced-motion:reduce){.auth-glass{transform:none}}
+
+.auth-official-logo{width:172px;height:auto;display:block;object-fit:contain}.auth-brand{min-height:72px}.auth-input input:disabled{cursor:not-allowed;opacity:.85}

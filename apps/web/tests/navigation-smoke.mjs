@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 const base=process.env.BLUE_SPARK_TEST_URL||"http://127.0.0.1:3000";
 const routes=[
- ["/","Financial command center"],
+ ["/","Welcome to Blue Spark Synergy Group"],
+ ["/staff/demo","Financial command center"],
  ["/quote","Loan quotation studio"],
  ["/operations","Every application."],
  ["/policies","Powerful policies."],
@@ -44,3 +45,15 @@ for(const bogus of ["/workspace/does-not-exist","/staff/not-a-real-route"]){
  const r=await fetch(base+bogus);assert.equal(r.status,404,bogus+" should be missing");
 }
 console.log("ALL NAVIGATION AND PAGE CHECKS PASSED");
+
+// Probe all three configured origins using real HTTP Host headers against the local server.
+const {request}=await import("node:http");
+const probe=(host,path,method="GET")=>new Promise((resolve,reject)=>{const r=request(base+path,{method,headers:{Host:host}},res=>{res.resume();resolve({status:res.statusCode,location:res.headers.location});});r.on("error",reject);r.end();});
+const staff="blue-spark-staff-production.up.railway.app",customer="blue-spark-customer-production.up.railway.app",home="blue-spark-web-production.up.railway.app";
+assert.deepEqual(await probe(staff,"/"),{status:302,location:"https://"+staff+"/staff/login"});
+assert.deepEqual(await probe(customer,"/"),{status:302,location:"https://"+customer+"/customer/login"});
+assert.deepEqual(await probe(home,"/staff/login"),{status:302,location:"https://"+staff+"/staff/login"});
+assert.deepEqual(await probe(customer,"/settings","POST"),{status:409,location:undefined});
+assert.equal((await probe(customer,"/api/exports")).status,404);
+assert.deepEqual(await probe(staff,"/customer/login?token=demo"),{status:302,location:"https://"+customer+"/customer/login"});
+console.log("PASS distinct portal origins, POST refusal, private export boundary and query stripping");

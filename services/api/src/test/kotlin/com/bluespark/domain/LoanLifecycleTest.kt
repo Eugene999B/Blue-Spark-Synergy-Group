@@ -159,4 +159,10 @@ class LoanLifecycleTest {
         assertFailsWith<IllegalArgumentException>{engine.recordCollection(a,cashier,a.version,Channel.MOMO,"REF-12345",-10,eventAt)}
         assertTrue(a.events.all {it.loanId==a.id})
     }
+    @Test fun `pending collection reversal blocks loan closure`() {
+        val a=disbursed()
+        val b=engine.recordCollection(a,cashier,a.version,Channel.CASH,"CASH-CLOSE-009",a.outstandingPesewas,eventAt)
+        val c=engine.requestReversal(b,cashier,b.version,b.collections.single().id,"Incorrect reference",eventAt)
+        assertFailsWith<IllegalArgumentException>{engine.close(c,treasury,c.version,eventAt)}
+    }
 }
