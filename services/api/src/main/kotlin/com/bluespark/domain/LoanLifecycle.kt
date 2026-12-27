@@ -10,9 +10,11 @@ import java.util.UUID
  */
 enum class StaffRole { ORIGINATOR, BRANCH_MANAGER, HEAD_OFFICE, CASHIER, TREASURY, AUDITOR }
 enum class LoanState { DRAFT, SUBMITTED, BRANCH_RECOMMENDED, APPROVED, REJECTED, DISBURSED, CLOSED }
-enum class Decision { SUBMITTED, RECOMMENDED, APPROVED, REJECTED, DISBURSED, PAYMENT_RECORDED, CHEQUE_CLEARED, REVERSAL_REQUESTED, REVERSAL_APPROVED, CLOSED }
+enum class Decision { SUBMITTED, RECOMMENDED, APPROVED, REJECTED, DISBURSED, PAYMENT_RECORDED, CHEQUE_CLEARED, CHEQUE_BOUNCED, REVERSAL_REQUESTED, REVERSAL_APPROVED, COLLATERAL_REFUND_REQUESTED, COLLATERAL_REFUND_APPROVED, COLLATERAL_REFUND_CONFIRMED, CLOSED }
 enum class Channel { CASH, MOMO, BANK_TRANSFER, CHEQUE }
 enum class CollectionState { PENDING_CLEARANCE, POSTED, REVERSED }
+enum class CollateralRefundState { REQUESTED, APPROVED, CONFIRMED }
+data class CollateralRefund(val id: UUID, val amountPesewas: Long, val requestedBy: UUID, val reason: String, val state: CollateralRefundState, val approvedBy: UUID? = null, val confirmedBy: UUID? = null, val externalReference: String? = null)
 
 data class StaffIdentity(val id: UUID, val role: StaffRole, val branchId: UUID? = null) {
     init { require(role == StaffRole.HEAD_OFFICE || role == StaffRole.AUDITOR || branchId != null) { "Branch-bound staff require an assigned branch" } }
@@ -43,6 +45,7 @@ data class LoanRecord(
     val disbursedAt: Instant? = null,
     val cashCollateralHeldPesewas: Long = 0L,
     val collections: List<Collection> = emptyList(),
+    val collateralRefunds: List<CollateralRefund> = emptyList(),
     val events: List<DomainEvent> = emptyList(),
     val policyVersion: String
 ) {
@@ -144,11 +147,11 @@ class LoanLifecycle {
         require(ref.matches(Regex("[A-Za-z0-9][A-Za-z0-9/_-]{5,79}"))) { "A valid collection reference is required" }
         require(loan.collections.none { it.reference.equals(ref, ignoreCase=true) }) { "Duplicate collection reference" }
         val alreadyPosted = loan.collectedPesewas
-        // An uncleared cheque reserves nothing: funds are not posted until independently cleared.
-        if(channel != Channel.CHEQUE)
-            require(amountPesewas <= Math.subtractExact(loan.contractedRepaymentPesewas, alreadyPosted)) {
-                "Collection exceeds contracted outstanding amount"
-            }
+        // Pending cheques do not count as posted collections, but reserve capacity to prevent accidental overcollection.
+        val pending=loan.collections.filter { it.state == CollectionState.PENDING_CLEARANCE }
+            .fold(0L) { total,p -> Math.addExact(total,p.amountPesewas) }
+        val available=Math.subtractExact(Math.subtractExact(loan.contractedRepaymentPesewas,alreadyPosted),pending)
+        require(amountPesewas <= available) { "Collection exceeds outstanding amount including pending cheques" }
         val payment=Collection(UUID.randomUUID(),loan.id,channel,ref,amountPesewas,actor.id,
             if(channel == Channel.CHEQUE) CollectionState.PENDING_CLEARANCE else CollectionState.POSTED,at)
         val updated=loan.copy(collections=loan.collections+payment)
@@ -167,6 +170,19 @@ class LoanLifecycle {
         require(payment.amountPesewas <= loan.outstandingPesewas) { "Cheque would overpay the outstanding loan" }
         val updated=loan.copy(collections=loan.collections.map { if(it.id==paymentId) it.copy(state=CollectionState.POSTED,clearedBy=actor.id) else it })
         return append(updated,actor,Decision.CHEQUE_CLEARED,at,"Cheque verified and cleared")
+    }
+
+    fun rejectUnclearedCheque(loan: LoanRecord, actor: StaffIdentity, expectedVersion: Long,
+                             paymentId: UUID, explanation: String, at: Instant = Instant.now()): LoanRecord {
+        checkVersion(loan,expectedVersion); role(actor,StaffRole.TREASURY); sameBranch(actor,loan)
+        val payment=loan.collections.singleOrNull { it.id==paymentId } ?: throw IllegalArgumentException("Cheque not found")
+        require(payment.channel==Channel.CHEQUE && payment.state==CollectionState.PENDING_CLEARANCE) { "Only pending cheques can be rejected" }
+        require(actor.id != payment.submittedBy) { "Cheque rejection requires a second staff member" }
+        val why=reason(explanation)
+        val updated=loan.copy(collections=loan.collections.map {
+            if(it.id==paymentId)it.copy(state=CollectionState.REVERSED,reversedBy=actor.id,reason=why) else it
+        })
+        return append(updated,actor,Decision.CHEQUE_BOUNCED,at,"Uncleared cheque rejected: "+why)
     }
 
     fun requestReversal(loan: LoanRecord, actor: StaffIdentity, expectedVersion: Long, paymentId: UUID,
@@ -191,6 +207,56 @@ class LoanLifecycle {
             if(it.id==paymentId)it.copy(state=CollectionState.REVERSED,reversedBy=actor.id) else it
         })
         return append(updated,actor,Decision.REVERSAL_APPROVED,at,"Authorized reversal of payment "+payment.reference)
+    }
+
+    /** Approvals do not move actual money. A separate cashier confirmation with a reference is required. */
+    fun requestCollateralRefund(loan: LoanRecord, actor: StaffIdentity, expectedVersion: Long,
+                                amountPesewas: Long, explanation: String,
+                                at: Instant = Instant.now()): LoanRecord {
+        checkVersion(loan,expectedVersion);role(actor,StaffRole.TREASURY);sameBranch(actor,loan)
+        require(loan.state==LoanState.DISBURSED && loan.outstandingPesewas==0L) {
+            "Collateral refund requires settled loan obligation"
+        }
+        require(amountPesewas>0 && amountPesewas<=loan.cashCollateralHeldPesewas) { "Invalid collateral refund amount" }
+        val pending=loan.collateralRefunds.filter { it.state!=CollateralRefundState.CONFIRMED }
+            .fold(0L){sum,r->Math.addExact(sum,r.amountPesewas)}
+        require(amountPesewas<=loan.cashCollateralHeldPesewas-pending) { "Collateral already reserved for refund" }
+        val request=CollateralRefund(UUID.randomUUID(),amountPesewas,actor.id,reason(explanation),CollateralRefundState.REQUESTED)
+        return append(loan.copy(collateralRefunds=loan.collateralRefunds+request),
+            actor,Decision.COLLATERAL_REFUND_REQUESTED,at,"Collateral refund requested")
+    }
+
+    fun approveCollateralRefund(loan: LoanRecord, actor: StaffIdentity, expectedVersion: Long,
+                                requestId: UUID, at: Instant = Instant.now()): LoanRecord {
+        checkVersion(loan,expectedVersion);role(actor,StaffRole.HEAD_OFFICE)
+        val req=loan.collateralRefunds.singleOrNull { it.id==requestId } ?: throw IllegalArgumentException("Refund request not found")
+        require(loan.state==LoanState.DISBURSED && loan.outstandingPesewas==0L &&
+            req.state==CollateralRefundState.REQUESTED && actor.id != req.requestedBy) {
+            "Independent Head Office collateral refund approval is required"
+        }
+        val updated=loan.copy(collateralRefunds=loan.collateralRefunds.map {
+            if(it.id==requestId)it.copy(state=CollateralRefundState.APPROVED,approvedBy=actor.id) else it
+        })
+        return append(updated,actor,Decision.COLLATERAL_REFUND_APPROVED,at,"Collateral refund authorized, not yet paid")
+    }
+
+    fun confirmCollateralRefund(loan: LoanRecord, actor: StaffIdentity, expectedVersion: Long,
+                                requestId: UUID, paymentReference: String,
+                                at: Instant = Instant.now()): LoanRecord {
+        checkVersion(loan,expectedVersion);role(actor,StaffRole.CASHIER);sameBranch(actor,loan)
+        val req=loan.collateralRefunds.singleOrNull { it.id==requestId } ?: throw IllegalArgumentException("Refund request not found")
+        require(req.state==CollateralRefundState.APPROVED && req.approvedBy!=null &&
+            actor.id!=req.approvedBy && actor.id!=req.requestedBy) { "Cashier must confirm a separately approved refund" }
+        val ref=paymentReference.trim()
+        require(ref.matches(Regex("[A-Za-z0-9][A-Za-z0-9/_-]{5,79}"))) { "Unique refund reference required" }
+        require(loan.collateralRefunds.none { it.externalReference.equals(ref,ignoreCase=true) }) { "Duplicate collateral reference" }
+        require(req.amountPesewas<=loan.cashCollateralHeldPesewas) { "Collateral liability already settled" }
+        val updated=loan.copy(
+            cashCollateralHeldPesewas=loan.cashCollateralHeldPesewas-req.amountPesewas,
+            collateralRefunds=loan.collateralRefunds.map { if(it.id==requestId)
+                it.copy(state=CollateralRefundState.CONFIRMED,confirmedBy=actor.id,externalReference=ref) else it }
+        )
+        return append(updated,actor,Decision.COLLATERAL_REFUND_CONFIRMED,at,"Recorded collateral payment reference")
     }
 
     fun close(loan: LoanRecord, actor: StaffIdentity, expectedVersion: Long,
