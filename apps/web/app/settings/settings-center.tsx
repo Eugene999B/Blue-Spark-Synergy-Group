@@ -92,7 +92,7 @@ function Overview({state}:{state:State}){
   const approved=state.products.filter(item=>item.status==="approved").length;
   const admins=state.staff.filter(item=>item.roleId==="super"&&item.status==="active").length;
   return <><h2>Control status</h2><div className="st-readiness"><div><strong>Administrators</strong><span>{admins} active</span></div><div><strong>Approved products</strong><span>{approved}</span></div><div><strong>Financial posting</strong><span>Off</span></div><div><strong>SMS</strong><span>{state.smsEnabled?"Connected":"Off until Arkesel is connected"}</span></div></div>
-    <p className="st-sub">Branch managers approve up to each product’s branch limit. Amounts above that also need Head Office. The person who drafts a product cannot approve it.</p></>;
+    <p className="st-sub">Branch managers approve up to each product’s branch limit. Amounts above that also need Head Office. The person who drafts a product cannot approve it. <a href="/operations">Open the live register</a></p></>;
 }
 function OrganizationForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [form,setForm]=useState(state.organization);

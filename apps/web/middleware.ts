@@ -6,7 +6,7 @@ const services:Record<string,Portal>={"blue-spark-staff":"staff","blue-spark-cus
 const hosts=Object.fromEntries(Object.entries(origins).map(([k,v])=>[new URL(v).hostname,k])) as Record<string,Portal>;
 function locked(response:NextResponse){response.headers.set("Cache-Control","no-store");response.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");return response;}
 const publicApi=new Set(["/api/quote","/api/schedule","/api/penalty","/api/servicing"]);
-const legacyStaff=["/staff/demo","/workspace","/operations","/exports","/policies","/quote","/setup","/staff/activate"];
+const legacyStaff=["/staff/demo"];
 export function middleware(req:NextRequest){
  const path=req.nextUrl.pathname;
  const host=(req.headers.get("host")||"").toLowerCase().split(":")[0];
@@ -28,7 +28,8 @@ export function middleware(req:NextRequest){
  else if(path!=="/"&&portal&&portal!==target){
    if(path.startsWith("/api/"))return locked(new NextResponse("Not found",{status:404}));
    destination=origins[target]+path;
- }else if(legacyStaff.some(p=>path===p||path.startsWith(p+"/")))destination=(local?"":STAFF_ORIGIN)+"/staff/account";
+ }else if(path==="/setup"||path==="/staff/activate")destination=(local?"":STAFF_ORIGIN)+"/settings";
+ else if(legacyStaff.some(p=>path===p||path.startsWith(p+"/")))destination=(local?"":STAFF_ORIGIN)+"/staff/account";
  if(destination){
   if(req.method!=="GET"&&req.method!=="HEAD")return locked(new NextResponse("Open the correct portal before submitting.",{status:409}));
   return locked(NextResponse.redirect(new URL(destination,req.url),302));

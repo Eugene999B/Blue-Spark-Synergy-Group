@@ -9,7 +9,7 @@ Servicing mathematics and balanced journal drafts. Staff calculator at `/staff/s
 Institution settings at `/settings`: company profile, branches, loan-product fees and penalties, fixed and custom roles, and staff including additional administrators. Product approval needs a second officer. Posting and SMS stay off.
 
 ## V0.12
-Persist loan applications against an approved product version, with distinct officers on each decision. No disbursement posting.
+Customers and applications are stored for signed-in staff. Sample exports and demo portfolios are removed. Release of funds stays off.
 
 ## V0.13
 Transactional journals behind `FINANCIAL_POSTING_ENABLED`, default false.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  addFirstAdministrator, blankProduct, createRole, createStaff, decideProduct, emptyState,
-  flatInterestPesewas, mulBps, penaltyPesewas, priceProduct, saveProduct, setStaffStatus, submitProduct
+  addFirstAdministrator, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
+  flatInterestPesewas, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
 const password = "Correct-Horse-12";
@@ -36,4 +36,12 @@ const second = createStaff(state, admin.id, { name: "Yaw Owusu", phone: "0274000
 setStaffStatus(state, admin.id, second.id, "suspended");
 assert.equal(second.status, "suspended");
 assert.throws(() => setStaffStatus(state, admin.id, admin.id, "suspended"), /own account/);
+const customer = createCustomer(state, officer.id, { name: "Akua Mensah", phone: "0244000091", branchId: branch.id });
+const application = saveApplication(state, officer.id, { customerId: customer.id, productId: draft.id, principalPesewas: 100_000, termMonths: 3, purpose: "Stock", guarantors: 1 });
+submitApplication(state, officer.id, application.id);
+assert.throws(() => reviewApplication(state, officer.id, application.id, true), /permission|own application/);
+const manager = createStaff(state, admin.id, { name: "Kojo Asare", phone: "0504000092", roleId: "manager", branchId: branch.id, password }, "hash-manager");
+reviewApplication(state, manager.id, application.id, true);
+assert.equal(application.status, "approved");
+assert.throws(() => decideApplication(state, head.id, application.id, true), /Head Office only/);
 console.log("control plane checks passed");

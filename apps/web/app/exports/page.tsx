@@ -1,5 +1,2 @@
-import {catalogResponse} from "../../lib/exports/catalog";
-import ExportStudio from "./studio";
-export const dynamic="force-dynamic";
-export const metadata={title:"Blue Spark | Reports & Downloads"};
-export default async function Page({searchParams}:{searchParams:Promise<{report?:string}>}){const {report}=await searchParams;return <ExportStudio catalog={catalogResponse()} initialScope={report||"board"}/>;}
+export const metadata={title:"Blue Spark | Reports"};
+export default function Page(){return <main className="st-wrap"><section className="st-work"><h1>Reports</h1><p>Downloads stay off until they can be produced from the ledger. Sample files are not available.</p></section></main>;}

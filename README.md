@@ -80,7 +80,7 @@ Track what is actually finished in `docs/COMPLETED-FEATURES.md`. Track what must
 
 ## V0.11 — Institution settings
 
-`/settings` is the control plane for the lending procedure. The first Super Administrator is created there. That account can appoint more administrators and the other positions, or add a custom role. Loan products store the interest method, processing fee (a fixed amount plus a percentage, with an optional cap), collateral, risk premium, late charge, grace days, affordability ratio and the branch approval limit. A second officer must approve a product before it is effective. Passwords are hashed. Posting and SMS remain off.
+`/operations` is the staff register for customers and applications. It uses the approved product rules. Sample customers, sample exports and the old operations demo are removed. Disbursement and SMS stay off. To keep records across a Railway restart, set `BLUE_SPARK_DATABASE_URL` on the staff service to the existing Postgres URL. Do not commit that value.
 
 The older sections below describe the V0.4 preview. Where they disagree with V0.11 or with `docs/FOUNDATION-GATES.md`, the gates document wins.
 

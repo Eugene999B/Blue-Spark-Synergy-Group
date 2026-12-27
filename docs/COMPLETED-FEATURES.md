@@ -28,9 +28,9 @@ Checked items exist as code and automated tests or CI schema checks. They are no
 - [x] Portfolio-at-risk on full outstanding principal
 - [x] Balanced draft journals for collection, settlement, disbursement and two-person write-off
 
-## Reporting shell
-- [x] Nineteen fixture registers and five packs in Excel, Word, PDF, CSV and ZIP
-- [x] Export endpoint refuses to run as real customer data
+## Reporting
+- [x] Sample export downloads are disabled
+- [ ] Reports from ledger rows
 
 ## Institution settings (V0.11)
 - [x] First administrator, with no built-in password
@@ -38,14 +38,9 @@ Checked items exist as code and automated tests or CI schema checks. They are no
 - [x] Permission checks on the server, including a bar on appointing administrators from a custom role
 - [x] Loan product drafts: interest, processing fee (fixed plus percent, optional cap), collateral, risk premium, late charge, grace days, affordability, guarantors, approval limit
 - [x] A second officer must approve a product
-- [x] Lockout, session length and password rules
+- [x] Lockout, session length, rate limit and the same password check for unknown numbers
+- [x] Customers and applications, with branch and Head Office separation
 - [ ] Live posting and SMS still off
-
 - [ ] Company identity provider connected
-- [ ] Production database used for operational records
-- [ ] Persistent loan accounts
-- [ ] Live ledger posting
-- [ ] Live payments or mobile money
-- [ ] Live SMS
-- [ ] Reports from real rows
+- [ ] Ledger loan accounts, collections and mobile money
 - [ ] Independent security review and UAT

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
+import { createCustomer, decideApplication, reviewApplication, saveApplication, submitApplication } from "../../../../lib/control/engine";
 import { cookie, clearCookie, readSession, seal } from "../../../../lib/control/session";
-import { hashPassword, locked, verifyPassword } from "../../../../lib/control/store";
+import { dummyPasswordHash, hashPassword, locked, verifyPassword } from "../../../../lib/control/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -10,6 +11,14 @@ function json(body: unknown, status = 200, extra?: { name: string; value: string
   const response = NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
   if (extra) response.cookies.set(extra.name, extra.value, extra.options);
   return response;
+}
+const attempts = new Map<string, number[]>();
+function limit(key: string) {
+  const now = Date.now();
+  const recent = (attempts.get(key) || []).filter(at => now - at < 10 * 60_000);
+  if (recent.length >= 8) throw new Error("Too many attempts. Wait and try again.");
+  recent.push(now);
+  attempts.set(key, recent);
 }
 function fail(error: unknown) {
   const message = error instanceof Error ? error.message : "Request failed";
@@ -66,6 +75,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   try {
     const body = await readBody(request);
     if (name === "setup") {
+      limit("setup:" + (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim());
       return await locked(async state => {
         const password = String(body.password || "");
         const staff = addFirstAdministrator(state, { name: String(body.name || ""), phone: String(body.phone || ""), password }, await hashPassword(password));
@@ -74,11 +84,17 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       });
     }
     if (name === "login") {
+      const source = (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
+      limit("login:" + source);
       return await locked(async state => {
         let phone = "";
         try { phone = normalizePhone(String(body.phone || "")); } catch { throw new Error("Sign-in failed."); }
+        limit("phone:" + phone);
         const staff = state.staff.find(item => item.phone === phone);
-        if (!staff) throw new Error("Sign-in failed.");
+        if (!staff) {
+          await verifyPassword(String(body.password || ""), await dummyPasswordHash());
+          return json({ error: "Sign-in failed." }, 400);
+        }
         try { assertCanSignIn(staff, Date.now()); } catch (error) { throw error; }
         if (!await verifyPassword(String(body.password || ""), staff.passwordHash)) {
           recordFailure(state, phone, Date.now());
@@ -116,6 +132,11 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
       if (name === "products/decide") { decideProduct(state, staff.id, String(body.id || ""), Boolean(body.approve)); return json({ ok: true }); }
+      if (name === "customers") { const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") }); return json({ ok: true, id: customer.id }); }
+      if (name === "applications") { const application = saveApplication(state, staff.id, { customerId: String(body.customerId || ""), productId: String(body.productId || ""), principalPesewas: Number(body.principalPesewas), termMonths: Number(body.termMonths), purpose: String(body.purpose || ""), guarantors: Number(body.guarantors) }); return json({ ok: true, id: application.id }); }
+      if (name === "applications/submit") { submitApplication(state, staff.id, String(body.id || "")); return json({ ok: true }); }
+      if (name === "applications/review") { reviewApplication(state, staff.id, String(body.id || ""), Boolean(body.recommend)); return json({ ok: true }); }
+      if (name === "applications/decide") { decideApplication(state, staff.id, String(body.id || ""), Boolean(body.approve)); return json({ ok: true }); }
       return json({ error: "Not found" }, 404);
     });
   } catch (error) { return fail(error); }

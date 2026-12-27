@@ -44,9 +44,16 @@ export interface Product {
   branchApprovalLimitPesewas: number; proposedBy: string | null; approvedBy: string | null;
 }
 export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
+export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined";
+export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean }
+export interface Application {
+  id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
+  purpose: string; guarantors: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
+  feePesewas: number; interestPesewas: number; repaymentPesewas: number;
+}
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; audit: AuditEvent[];
+  staff: Staff[]; products: Product[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[];
 }
 export interface PriceResult {
   processingFeePesewas: number; collateralPesewas: number; riskPremiumPesewas: number;
@@ -75,7 +82,7 @@ export function emptyState(): ControlState {
       role("auditor", "Auditor", "Read-only evidence across branches.", ["audit.read","finance.read","reports.all","customers.read","scope.all"]),
       role("support", "Customer Support", "Profile and notice support. No credit approval.", ["customers.read","customers.support"])
     ],
-    staff: [], products: [], audit: []
+    staff: [], products: [], customers: [], applications: [], audit: []
   };
 }
 
@@ -384,6 +391,75 @@ export function priceProduct(product: Product, principalPesewas: number, termMon
   };
 }
 
+export function createCustomer(state: ControlState, actorId: string, input: { name: string; phone: string; branchId: string }): Customer {
+  const actor = requirePermission(state, actorId, "customers.write");
+  const branch = state.branches.find(item => item.id === input.branchId && item.active);
+  if (!branch) throw new Error("Choose an active branch.");
+  branchOk(state, actor, branch.id, false);
+  const phone = normalizePhone(input.phone);
+  if (state.customers.some(item => item.phone === phone && item.active)) throw new Error("An active customer already uses that phone number.");
+  const customer: Customer = { id: crypto.randomUUID(), name: cleanName(input.name), phone, branchId: branch.id, createdBy: actorId, active: true };
+  state.customers.push(customer);
+  audit(state, actorId, "customer.create", branch.code);
+  return customer;
+}
+export function saveApplication(state: ControlState, actorId: string, input: { customerId: string; productId: string; principalPesewas: number; termMonths: number; purpose: string; guarantors: number }): Application {
+  const actor = requirePermission(state, actorId, "lending.originate");
+  const customer = state.customers.find(item => item.id === input.customerId && item.active);
+  if (!customer) throw new Error("Choose an active customer.");
+  branchOk(state, actor, customer.branchId, false);
+  const product = state.products.find(item => item.id === input.productId && item.status === "approved");
+  if (!product) throw new Error("Choose an approved product.");
+  const purpose = input.purpose.trim().replace(/\s+/g, " ");
+  if (purpose.length < 3 || purpose.length > 140) throw new Error("Enter the purpose of the loan.");
+  if (!Number.isInteger(input.guarantors) || input.guarantors < product.minGuarantors || input.guarantors > 5) throw new Error("This product needs at least " + product.minGuarantors + " guarantor(s).");
+  const price = priceProduct(product, input.principalPesewas, input.termMonths, 0);
+  const blocking = price.reasons.filter(reason => !reason.includes("affordability"));
+  if (blocking.length || price.netBeforeOldLoanPesewas < 0) throw new Error(blocking[0] || "Fees and collateral exceed the principal.");
+  if (input.principalPesewas < product.minPrincipalPesewas || input.principalPesewas > product.maxPrincipalPesewas) throw new Error("Principal is outside the approved product.");
+  const application: Application = {
+    id: crypto.randomUUID(), customerId: customer.id, productId: product.id, branchId: customer.branchId,
+    principalPesewas: input.principalPesewas, termMonths: input.termMonths, purpose, guarantors: input.guarantors,
+    status: "draft", originatedBy: actorId, reviewedBy: null, decidedBy: null,
+    feePesewas: price.processingFeePesewas, interestPesewas: price.interestPesewas, repaymentPesewas: price.repaymentPesewas
+  };
+  state.applications.push(application);
+  audit(state, actorId, "application.draft", product.code);
+  return application;
+}
+export function submitApplication(state: ControlState, actorId: string, applicationId: string): void {
+  const actor = requirePermission(state, actorId, "lending.originate");
+  const application = state.applications.find(item => item.id === applicationId);
+  if (!application || application.status !== "draft" || application.originatedBy !== actor.id) throw new Error("You can only submit your own draft.");
+  application.status = "submitted";
+  audit(state, actorId, "application.submit", application.purpose.slice(0, 40));
+}
+export function reviewApplication(state: ControlState, actorId: string, applicationId: string, recommend: boolean): void {
+  const actor = requirePermission(state, actorId, "lending.branch_review");
+  const application = state.applications.find(item => item.id === applicationId);
+  if (!application || application.status !== "submitted") throw new Error("This application is not waiting for branch review.");
+  if (application.originatedBy === actor.id) throw new Error("You cannot review your own application.");
+  branchOk(state, actor, application.branchId, false);
+  const product = state.products.find(item => item.id === application.productId);
+  if (!product) throw new Error("The product is no longer available.");
+  if (!recommend) { application.status = "declined"; application.reviewedBy = actor.id; audit(state, actorId, "application.decline", "Branch review"); return; }
+  if (application.principalPesewas <= product.branchApprovalLimitPesewas) {
+    application.status = "approved"; application.reviewedBy = actor.id; application.decidedBy = actor.id;
+    audit(state, actorId, "application.approve", "Within branch limit. Release is not enabled.");
+    return;
+  }
+  application.status = "recommended"; application.reviewedBy = actor.id;
+  audit(state, actorId, "application.recommend", "Above branch limit");
+}
+export function decideApplication(state: ControlState, actorId: string, applicationId: string, approve: boolean): void {
+  const actor = requirePermission(state, actorId, "lending.head_office");
+  const application = state.applications.find(item => item.id === applicationId);
+  if (!application || application.status !== "recommended") throw new Error("Head Office only decides applications above the branch limit.");
+  if (application.originatedBy === actor.id || application.reviewedBy === actor.id) throw new Error("Head Office must be a different officer.");
+  application.status = approve ? "approved" : "declined";
+  application.decidedBy = actor.id;
+  audit(state, actorId, approve ? "application.approve" : "application.decline", "Head Office. Release is not enabled.");
+}
 export function publicState(state: ControlState) {
   return {
     organization: state.organization,
@@ -391,6 +467,8 @@ export function publicState(state: ControlState) {
     branches: state.branches,
     roles: state.roles,
     products: state.products,
+    customers: (state.customers || []).map(item => ({ ...item, phone: maskPhone(item.phone) })),
+    applications: state.applications || [],
     audit: state.audit,
     staff: state.staff.map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })),
     postingEnabled: false,
