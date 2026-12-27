@@ -67,3 +67,28 @@ Real whole-business exports must later enforce staff MFA, per-branch permissions
 The Blue Spark Railway project runs a Next.js web service, Kotlin financial API, and a separate PostgreSQL 18 database. Both app services automatically follow the feature/enterprise-foundation GitHub branch. PostgreSQL backups are scheduled daily and weekly.
 
 External SMS, banking, MoMo, storage and other third-party keys are not reused from other businesses or invented. Real customer data, SMS dispatch, disbursement and payment posting remain disabled until consent, security and financial controls have been implemented and tested.
+
+## V0.4 — Lending operations and secure financial domain
+
+**Interactive desktop/mobile workflow demonstration:** https://blue-spark-web-production.up.railway.app/operations
+
+The demo provides a role-and-branch switcher, fictional application cases, processing timeline, approval snapshots, collections, repayment schedules and an activity trail. **It is deliberately a browser-local simulation, not an authenticated database-backed financial system.** Switching the demo role is never a substitute for real staff login.
+
+New Kotlin domain source:
+- services/api/src/main/kotlin/com/bluespark/domain/LoanLifecycle.kt — explicit role and branch checks, draft/submit/manager/Head Office/disbursement transitions, optimistic version checks, collections, pending cheques, independent reversals and settlement requirements.
+- services/api/src/main/kotlin/com/bluespark/domain/FinancialControls.kt — annual overdue-only penalty calculations and exact integer-pesewa double-entry validation.
+- services/api/src/main/kotlin/com/bluespark/domain/OperationalControls.kt — customer metadata and document checks, consent-based SMS outbox rules, arrears aging, and channel reconciliation.
+- services/api/src/main/kotlin/com/bluespark/finance/RepaymentScheduleEngine.kt — anchored dated schedules, original-disbursement-date weekly timing, exact principal/interest/remaining balances and totals.
+- services/api/src/main/kotlin/com/bluespark/security/ApiSecurity.kt — stateless deny-all-by-default Spring Security. Only demo health, quotes and schedules endpoints are public.
+
+The Loan Quotation Studio now supports an illustrative disbursement date and displays the exact contractual due dates, principal portions, interest portions, instalment amounts and running principal balances returned by the Kotlin API. All totals are reconciled in the browser before display.
+
+**Draft operations database design:** database/design/2026-12-secure-operations-blueprint.sql — a non-executed, default-deny PostgreSQL schema for real staff, branch access, customers, guarantors, loans, approvals, receipts, ledger, documents, communications and export jobs. It is NOT an applied migration and should not be enabled without a complete identity/MFA and transactional ledger implementation.
+
+Full activation requirements: docs/OPERATIONS-SECURITY-AND-LENDING-DESIGN.md
+
+### Go-live safeguards still missing
+
+Production staff OIDC/MFA; branch-scoped live customer and guarantor storage; private encrypted KYC documents and antivirus scanning; approved loan products; persisted independent approvals and immutable audit; actual two-person disbursement; real balanced journal postings and receipts; bank/MoMo reconciliation; operational Arkesel SMS; and real reports guarded by export permissions.
+
+**Never input real customer or account data into the development preview.** Current Railway database is provisioned and backed up but not used for operational customer data. All real-data, posting, SMS and disbursement flags remain off.
