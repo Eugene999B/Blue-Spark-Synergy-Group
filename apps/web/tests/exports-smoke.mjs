@@ -8,7 +8,7 @@ async function json(res){return res.json();}
 async function download(format,overrides={}){
  const res=await fetch(base+"/api/exports",{method:"POST",
    headers:{"content-type":"application/json"},body:JSON.stringify({...input,...overrides,format})});
- assert.equal(res.status,200,format+" download request: "+res.status+" "+await res.text().catch(()=>""));
+ if(res.status!==200)assert.fail(format+" download request failed: "+res.status+" "+await res.text());
  assert.equal(res.headers.get("X-Blue-Spark-Classification"),"SYNTHETIC-DEMO");
  const file=Buffer.from(await res.arrayBuffer());assert.ok(file.length>100,format+" file should not be empty");
  return {response:res,bytes:file};
@@ -34,7 +34,7 @@ assert.equal(Object.keys(excelZip.files).filter(x=>/^xl\/worksheets\/sheet[0-9]+
 console.log("XLSX:",excel.bytes.length,"bytes, 21 sheets, CRC valid");
 const pdf=await download("pdf",{scope:"board"});
 assert.equal(pdf.bytes.toString("ascii",0,4),"%PDF");
-assert.ok(pdf.bytes.toString("ascii",-150).includes("%%EOF"));
+assert.ok(pdf.bytes.subarray(-150).toString("ascii").includes("%%EOF"));
 console.log("PDF:",pdf.bytes.length,"bytes");
 const docx=await download("docx",{scope:"credit"});
 const docxZip=await JSZip.loadAsync(docx.bytes,{checkCRC32:true});
