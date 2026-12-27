@@ -22,7 +22,7 @@ export default function QuotePage(){
       if(!/^(0|[1-9]\d?)(\.\d{1,4})?$/.test(rate)||Number(rate)>100)throw Error("Interest must be between 0 and 100 percent.");
       if(!/^\d{1,2}$/.test(months)||Number(months)<1||Number(months)>60)throw Error("Term must be 1–60 contractual months.");
       const body={principalPesewas:minorUnits(principal),annualRatePercent:rate,termMonths:Number(months),frequency,method,processingFeePesewas:minorUnits(fee),newCollateralPesewas:minorUnits(collateral),oldBalancePesewas:minorUnits(balance),oldCollateralRefundPesewas:minorUnits(refund)};
-      if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(disbursementDate))throw Error("Choose a valid illustrative disbursement date.");
+      if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(disbursementDate))throw Error("Choose a valid illustrative disbursement date.");
       const [response,scheduleResponse]=await Promise.all([
         fetch("/api/quote",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store"}),
         fetch("/api/schedule",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({quote:body,disbursementDate}),cache:"no-store"})
