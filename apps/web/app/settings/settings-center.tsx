@@ -1,103 +1,201 @@
 "use client";
-import {useState} from "react";
-import Link from "next/link";
-import {Activity,ArrowRight,Bell,BookOpenCheck,Building2,Check,ChevronRight,ClipboardCheck,
- Cloud,Download,FileLock2,FileSpreadsheet,FileText,KeyRound,Landmark,LockKeyhole,Mail,
- MessageCircle,MessageSquareText,Palette,Plus,RefreshCcw,Save,Search,Settings2,Shield,
- ShieldCheck,ShieldHalf,SlidersHorizontal,Smartphone,UserCog,UserPlus,Users,Wallet,X} from "lucide-react";
+import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
+import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet} from "lucide-react";
 import "./settings.css";
-type PageKey="overview"|"users"|"roles"|"branches"|"sms"|"organization"|"products"|"approvals"|"security"|"integrations"|"documents"|"exports"|"backups"|"branding"|"notifications";
-const nav:{key:PageKey;title:string;description:string;icon:typeof Shield}[]=[
- {key:"overview",title:"Overview",description:"Configuration status and readiness",icon:Settings2},
- {key:"users",title:"Staff & invitations",description:"Create staff and activate access",icon:Users},
- {key:"roles",title:"Roles & permissions",description:"Branch and Head Office access",icon:ShieldCheck},
- {key:"branches",title:"Branches",description:"Offices and staff assignments",icon:Building2},
- {key:"sms",title:"SMS gateway",description:"Sender ID, templates and delivery",icon:MessageSquareText},
- {key:"organization",title:"Company profile",description:"Legal name, addresses and GHS",icon:Landmark},
- {key:"products",title:"Loan products",description:"Interest, fees, repayment cycles",icon:Wallet},
- {key:"approvals",title:"Approval workflow",description:"Thresholds and maker-checker",icon:ClipboardCheck},
- {key:"security",title:"Security policies",description:"MFA, sessions, password policies",icon:LockKeyhole},
- {key:"integrations",title:"API integrations",description:"Arkesel, MoMo and banking",icon:Cloud},
- {key:"documents",title:"Document templates",description:"Agreements, receipts and KYC",icon:FileText},
- {key:"exports",title:"Exports & privacy",description:"Data packages and download controls",icon:FileSpreadsheet},
- {key:"backups",title:"Backups & recovery",description:"Retention, restore and monitoring",icon:FileLock2},
- {key:"branding",title:"Brand identity",description:"Logo, theme and staff experience",icon:Palette},
- {key:"notifications",title:"Notifications",description:"Alerts, notices and quiet hours",icon:Bell}
-];
-type DemoStaff={id:number;name:string;role:string;branch:string;status:string;contact:string};
-const starter:DemoStaff[]=[
- {id:1,name:"Demo Head Office",role:"Super Administrator",branch:"All branches",status:"Setup pending",contact:"No account created"},
- {id:2,name:"Demo Branch Manager",role:"Branch Manager",branch:"Kumasi Central",status:"Sample only",contact:"No account created"},
- {id:3,name:"Demo Loan Officer",role:"Loan Officer",branch:"Adum",status:"Sample only",contact:"No account created"}
-];
-const roleRows=[
- ["Super Administrator","Full platform configuration","All branches","MFA + step-up"],
- ["Head Office Approver","Final loan decisions","Authorized branches","Independent approval"],
- ["Branch Manager","Branch review and staff oversight","Assigned branch","No self-approval"],
- ["Loan Officer","Customers and loan applications","Assigned branch","No disbursement"],
- ["Cashier","Receipts and disbursement operations","Assigned branch","Approved loans only"],
- ["Treasury","Reconciliation, cheque clearance","Assigned branches","Two-person reversals"],
- ["Auditor","Read-only approved evidence","Authorized scope","All exports logged"]
-];
-const branches=["Kumasi Central","Adum","Tafo","Sunyani"];
-const services=[["SMS Provider","Arkesel","Not connected","SMS_ENABLED=false"],["PostgreSQL","Railway","Provisioned","Customer tables inactive"],["File storage","Cloudflare R2","Not connected","Private document policy required"],["Payment gateway","MoMo / bank API","Not connected","DISBURSEMENTS_ENABLED=false"],["Identity provider","Staff OIDC","Not connected","MFA required"],["Email sender","Transactional email","Not connected","Invitation delivery disabled"]];
-const messages=[["STAFF_INVITATION","Activate your Blue Spark staff account","Invitation"],["PAYMENT_RECEIPT","Payment received and receipted","Customer"],["PAYMENT_DUE","Upcoming payment reminder","Customer"],["OVERDUE","Overdue instalment notice","Customer"],["LOAN_APPROVED","Application approval notice","Customer"],["CUSTOMER_LOGIN_OTP","Customer login verification code","Security"]];
-export default function SettingsCenter({initialTab}:{initialTab:string}){
- const [tab,setTab]=useState<PageKey>(nav.some(x=>x.key===initialTab)?initialTab as PageKey:"overview");
- const [staff,setStaff]=useState(starter),[showInvite,setShowInvite]=useState(false),[newName,setNewName]=useState("Demo New Officer"),[newRole,setNewRole]=useState("Loan Officer"),[newBranch,setNewBranch]=useState("Kumasi Central");
- const [feedback,setFeedback]=useState(""),[search,setSearch]=useState("");
- const [prefs,setPrefs]=useState({mfa:true,stepup:true,session:true,download:true,quiet:true,sms:false,customerPortal:false});
- const current=nav.find(x=>x.key===tab)!;
- function choose(key:PageKey){setTab(key);setFeedback("");window.history.replaceState(null,"","/settings?tab="+key);}
- function simulateInvite(){
-  if(newName.trim().length<3||newName.trim().length>90){setFeedback("Use a fictional demonstration name of 3–90 characters.");return;}
-  setStaff(p=>[...p,{id:Date.now(),name:newName.trim(),role:newRole,branch:newBranch,status:"Demo draft · not sent",contact:"No SMS or email sent"}]);
-  setShowInvite(false);setFeedback("A fictional invitation draft was added for interface testing. No staff account or message was created.");
- }
- const toggle=(key:keyof typeof prefs)=>setPrefs(v=>({...v,[key]:!v[key]}));
- const shown=staff.filter(x=>(x.name+" "+x.role+" "+x.branch).toLowerCase().includes(search.toLowerCase()));
- const Tile=({title,desc,status}:{title:string;desc:string;status?:string})=><div className="st-tile"><span className="st-tile-icon"><ShieldCheck size={21}/></span><b>{title}</b><p>{desc}</p>{status&&<small>{status}</small>}</div>;
- return <main className="st-wrap">
- <header className="st-intro"><div><h1>System settings</h1></div><div className="st-intro-actions"><Link href="/setup"><KeyRound size={16}/> First administrator</Link><Link href="/staff/login"><LockKeyhole size={16}/> Staff sign-in</Link></div></header>
- <div className="st-safe"><ShieldCheck size={20}/><p>Demo settings. Changes are not saved.</p></div>
- <div className="st-grid"><nav className="st-menu" aria-label="Settings sections">{nav.map(({key,title,icon:Icon})=><button key={key} onClick={()=>choose(key)} className={tab===key?"st-menu-current":""}><Icon size={18}/><span>{title}</span><ChevronRight size={15}/></button>)}</nav>
- <section className="st-work"><div className="st-work-head"><span className="st-work-symbol"><current.icon size={24}/></span><div><h2>{current.title}</h2></div><span className="st-work-tag">DEVELOPMENT</span></div>
- {tab==="overview"&&<><div className="st-readiness"><div><strong>Identity & MFA</strong><span>Awaiting provider</span></div><div><strong>SMS gateway</strong><span>Not connected</span></div><div><strong>Database</strong><span>Provisioned · no live records</span></div><div><strong>Financial posting</strong><span>Disabled for safety</span></div></div><div className="st-tile-grid">{nav.filter(x=>x.key!=="overview").slice(0,12).map(x=><button className="st-link-tile" key={x.key} onClick={()=>choose(x.key)}><x.icon size={22}/><b>{x.title}</b><ArrowRight size={15}/></button>)}</div></>}
- {tab==="users"&&<><div className="st-row-head"><div><h3>Staff accounts & activation</h3></div><button className="st-primary" onClick={()=>setShowInvite(true)}><UserPlus size={17}/> Design invitation</button></div>
- <div className="st-inline-info"><LockKeyhole size={18}/> No staff accounts have been activated.</div>
- <label className="st-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Find demonstration users..." aria-label="Search demo staff"/></label>
- <div className="st-table-wrap"><table><thead><tr><th>Staff member</th><th>Assigned role</th><th>Branch</th><th>Status</th></tr></thead><tbody>{shown.map(x=><tr key={x.id}><td><strong>{x.name}</strong><small>{x.contact}</small></td><td>{x.role}</td><td>{x.branch}</td><td><span className="st-pending">{x.status}</span></td></tr>)}</tbody></table></div>
- <div className="st-help-grid"><Tile title="Invite by SMS" desc="After authorized Arkesel setup, send one-time activation links without passwords in messages." status="NOT CONNECTED"/><Tile title="Invite by email" desc="Signed, expiring setup links and one-use activation tokens." status="NOT CONNECTED"/><Tile title="Mandatory credential setup" desc="Strong first password, MFA setup and permission provisioning." status="MANDATORY DESIGN"/></div></>}
- {tab==="roles"&&<><h3>Role permissions matrix</h3><div className="st-table-wrap"><table><thead><tr><th>Role</th><th>Capabilities</th><th>Scope</th><th>Safeguard</th></tr></thead><tbody>{roleRows.map(r=><tr key={r[0]}>{r.map((v,i)=><td key={i}>{v}</td>)}</tr>)}</tbody></table></div><div className="st-inline-info"><ShieldCheck size={17}/> Production permission decisions will be checked against the authenticated staff identity on the server, not a role dropdown.</div></>}
- {tab==="branches"&&<><h3>Branch and office directory</h3><div className="st-branches">{branches.map((b,i)=><div key={b}><span><Building2 size={20}/></span><div><b>{b}</b><small>DEMO-BR-{String(i+1).padStart(2,"0")}</small></div><strong>Sample</strong></div>)}</div><button className="st-disabled-action" onClick={()=>setFeedback("Adding actual branches is locked until administrator authentication and database migrations are complete.")}><Plus size={17}/> Add branch (requires admin sign-in)</button></>}
- {tab==="sms"&&<><div className="st-sms-hero"><span><MessageSquareText size={28}/></span><div><h3>SMS Communication Center</h3><p>SMS settings and templates.</p></div><span className="st-offline">OFFLINE</span></div>
- <div className="st-fields"><label><span>Preferred SMS provider</span><input value="Arkesel (planned)" readOnly/></label><label><span>SMS sender identification</span><input value="Awaiting approved sender ID" readOnly/></label><label><span>API credentials</span><input value="Not configured — never enter secrets on a public demo" readOnly/></label><label><span>Delivery callback URL</span><input value="Requires verified private webhook setup" readOnly/></label></div>
- <div className="st-inline-info"><LockKeyhole size={17}/> Do not enter real API keys.</div>
- <h3>Message template catalog</h3><div className="st-table-wrap"><table><thead><tr><th>Template</th><th>Purpose</th><th>Category</th><th>State</th></tr></thead><tbody>{messages.map(m=><tr key={m[0]}><td><strong>{m[0]}</strong></td><td>{m[1]}</td><td>{m[2]}</td><td><span className="st-pending">Not sending</span></td></tr>)}</tbody></table></div>
- <div className="st-section-actions"><Link href="/customer/login">Customer OTP screen <ArrowRight size={16}/></Link><Link href="/staff/activate">Staff activation screen <ArrowRight size={16}/></Link></div></>}
- {tab==="organization"&&<><h3>Organization identity</h3><div className="st-fields"><label><span>Registered company name</span><input value="Blue Spark Synergy Group" readOnly/></label><label><span>Operating country</span><input value="Ghana" readOnly/></label><label><span>Currency</span><input value="GHS · Ghana cedi" readOnly/></label><label><span>Operational timezone</span><input value="Africa/Accra" readOnly/></label><label><span>Official staff domain</span><input value="staff.[future-domain]" readOnly/></label><label><span>Customer portal domain</span><input value="[future-domain]" readOnly/></label></div><div className="st-inline-info"><InfoIcon/> Company details await confirmation.</div></>}
- {tab==="products"&&<><h3>Loan products & repayment policies</h3><div className="st-help-grid"><Tile title="Weekly instalments" desc="Four weekly instalments per contractual month; due seven days apart." status="SUPPORTED BY ENGINE"/><Tile title="Flat & reducing interest" desc="Precisely calculated using Kotlin BigDecimal and integer pesewas." status="QUOTATION ENGINE"/><Tile title="Collateral & renewals" desc="Cash collateral, old-loan deductions, refunds, and net cash released." status="POLICY REVIEW REQUIRED"/></div><div className="st-section-actions"><Link href="/quote">Open loan calculator <ArrowRight size={16}/></Link><Link href="/policies">Penalty configuration <ArrowRight size={16}/></Link></div></>}
- {tab==="approvals"&&<><h3>Multi-level authorization</h3><div className="st-approval-flow">{["Branch Officer submits","Branch Manager recommends","Head Office approves","Cashier releases after validation"].map((x,i)=><div key={x}><span>{i+1}</span><b>{x}</b></div>)}</div><Link className="st-primary" href="/operations">Explore simulated approval workflow <ArrowRight size={16}/></Link></>}
- {tab==="security"&&<><h3>Security baseline</h3><div className="st-toggle-list">{[
- ["mfa","Multi-factor authentication","Required for every staff session"],
- ["stepup","Step-up authorization","Required for approvals, reversals and whole-business exports"],
- ["session","Automatic session expiry","Inactivity timeout and device revocation"],
- ["download","Audit sensitive exports","Who, what, purpose, where and when"],
- ["quiet","Communication quiet hours","Do not send non-essential overnight SMS"]
- ].map(([key,label,desc])=><label key={key} className="st-toggle"><span><b>{label}</b><small>{desc}</small></span><input type="checkbox" checked={prefs[key as keyof typeof prefs]} onChange={()=>toggle(key as keyof typeof prefs)}/></label>)}</div><div className="st-inline-info"><LockKeyhole size={18}/> Live security settings are locked.</div></>}
- {tab==="integrations"&&<><h3>Integrations & service health</h3><div className="st-integration-list">{services.map(([name,provider,status,detail])=><div key={name}><span><Cloud size={19}/></span><div><b>{name}</b><small>{provider} · {detail}</small></div><strong className={status==="Provisioned"?"st-connected":""}>{status}</strong></div>)}</div></>}
- {tab==="documents"&&<><h3>Document studio</h3><div className="st-help-grid">{["Loan agreement","Repayment schedule","Cash receipt","Customer statement","Settlement letter","Collateral refund certificate","Guarantor form","KYC checklist","Audit report"].map(title=><Tile key={title} title={title} desc="Branded editable template, source data and authorization workflow." status="TEMPLATE PLANNED"/>)}</div><Link className="st-primary" href="/exports">Explore document exports <ArrowRight size={16}/></Link></>}
- {tab==="exports"&&<><h3>Export permissions and archive design</h3><div className="st-help-grid"><Tile title="Customers & guarantors" desc="Identity and KYC registers with approval-controlled sensitive data access."/><Tile title="Loan portfolio" desc="Applications, terms, approvals, repayment schedules, arrears and collections."/><Tile title="Finance & accounting" desc="Cashbook, reconciliations, collateral, receipts and settlement."/><Tile title="Internal audit" desc="Approvals, document histories, financial exceptions and access events."/><Tile title="Whole business" desc="Manifest-backed multi-format archives for authorized Head Office only."/></div><Link className="st-primary" href="/exports">Open simplified export center <ArrowRight size={16}/></Link></>}
- {tab==="backups"&&<><h3>Backup and disaster recovery</h3><div className="st-readiness"><div><strong>PostgreSQL</strong><span>Dedicated Railway service</span></div><div><strong>Scheduled backups</strong><span>Verify in Railway</span></div><div><strong>Recovery verification</strong><span>Restore drill not yet run</span></div><div><strong>Document backups</strong><span>Private storage not configured</span></div></div><div className="st-inline-info"><ShieldCheck size={17}/> An Excel or ZIP export is not a replacement for point-in-time database and document backups.</div></>}
- {tab==="branding"&&<><h3>Enterprise visual identity</h3><div className="st-brand-preview"><img src="/logo-official.svg" alt="Blue Spark Synergy Group" width={145}/></div><div className="st-colors">{["#0B1930","#145BB6","#2679F1","#26BDEB","#DCEBFF"].map(v=><div key={v} style={{background:v}} title={v}/>)}</div></>}
- {tab==="notifications"&&<><h3>Notification workflow</h3><div className="st-help-grid"><Tile title="Staff invitations" desc="Time-limited SMS or email activation links, verified MFA and expiry."/><Tile title="Repayment reminders" desc="Customer-approved due-date alerts with opt-out and quiet hours."/><Tile title="Approval queues" desc="Branch Manager and Head Office exception notifications."/><Tile title="Finance & audit" desc="Unreconciled payments, failed exports, large reversals and backup alerts."/><Tile title="Customer OTP" desc="One-use time-limited verification codes with throttling and abuse controls."/></div></>}
- {feedback&&<div className="st-feedback" role="status"><ShieldCheck size={16}/>{feedback}</div>}
+import {PERMISSIONS,blankProduct,priceProduct,type Permission,type PriceResult,type Product} from "../../lib/control/engine";
 
- </section></div>
- {showInvite&&<div className="st-modal-overlay" role="presentation" onClick={()=>setShowInvite(false)}><section className="st-modal" role="dialog" aria-modal="true" aria-label="Demo staff invitation" onClick={e=>e.stopPropagation()}><header><div><span>DEMONSTRATION ONLY</span><h2>Prepare staff invitation</h2></div><button onClick={()=>setShowInvite(false)} aria-label="Close"><X size={21}/></button></header>
- <p>Demo only. No invitation is sent.</p>
- <div className="st-fields"><label><span>Fictional staff name</span><input value={newName} onChange={e=>setNewName(e.target.value)} maxLength={90}/></label><label><span>Role</span><select value={newRole} onChange={e=>setNewRole(e.target.value)}>{roleRows.map(r=><option key={r[0]}>{r[0]}</option>)}</select></label><label><span>Branch assignment</span><select value={newBranch} onChange={e=>setNewBranch(e.target.value)}>{branches.map(b=><option key={b}>{b}</option>)}<option>All branches</option></select></label></div>
- <button className="st-primary" onClick={simulateInvite}><UserPlus size={17}/> Add demo invitation</button></section></div>}
- </main>;
+type Role={id:string;name:string;system:boolean;description:string;permissions:Permission[]};
+type Branch={id:string;code:string;name:string;active:boolean};
+type StaffRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;status:string;mustChangePassword:boolean};
+type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustChangePassword:boolean};
+type State={
+  ready:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
+  organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string};
+  security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
+  branches:Branch[]; roles:Role[]; products:Product[]; staff:StaffRow[];
+  audit:{at:string;actorId:string;action:string;detail:string}[];
+};
+type Tab="overview"|"organization"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
+  {key:"overview",title:"Overview",icon:Settings2},
+  {key:"organization",title:"Company",icon:Building2,need:"organization.write"},
+  {key:"branches",title:"Branches",icon:Building2,need:"branches.write"},
+  {key:"products",title:"Loan products",icon:Wallet,need:"products.propose"},
+  {key:"roles",title:"Roles",icon:ShieldCheck,need:"roles.write"},
+  {key:"staff",title:"Staff & admins",icon:Users,need:"staff.write"},
+  {key:"security",title:"Security",icon:LockKeyhole,need:"security.write"},
+  {key:"audit",title:"Activity",icon:ClipboardCheck,need:"audit.read"}
+];
+const money=(n:number)=>"GH₵ "+(n/100).toLocaleString("en-GH",{minimumFractionDigits:2,maximumFractionDigits:2});
+async function call(path:string,body?:unknown){
+  const response=await fetch("/api/control/"+path,{method:body?"POST":"GET",headers:body?{"content-type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined,cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data?.error||"Request failed");
+  return data;
 }
-function InfoIcon(){return <ShieldCheck size={17}/>;}
+export default function SettingsCenter({initialTab}:{initialTab:string}){
+  const [state,setState]=useState<State|null>(null);
+  const [tab,setTab]=useState<Tab>(tabs.some(item=>item.key===initialTab)?initialTab as Tab:"overview");
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  async function reload(){const next=await call("state");setState(next);return next as State;}
+  useEffect(()=>{reload().catch(e=>setError(e.message));},[]);
+  const can=(permission:Permission)=>!!state?.viewer?.permissions.includes(permission);
+  const visible=tabs.filter(item=>!item.need||can(item.need)||(item.key==="products"&&can("products.approve"))||(item.key==="audit"&&can("audit.read")));
+  if(!state)return <main className="st-wrap"><p>Loading settings…</p></main>;
+  if(!state.viewer)return <Gate ready={state.ready} onDone={reload}/>;
+  if(state.viewer.mustChangePassword)return <PasswordGate onDone={reload}/>;
+  return <main className="st-wrap">
+    <header className="st-intro"><div><h1>Institution settings</h1><p>{state.viewer.name}</p></div></header>
+    <div className="st-safe"><ShieldCheck size={20}/><p>These rules govern fees, interest, penalties and who may act. Loan posting and SMS stay off until Blue Spark switches those services on.</p></div>
+    {error&&<p className="calc-error" role="alert">{error}</p>}
+    {notice&&<div className="st-feedback" role="status"><Check size={16}/>{notice}</div>}
+    <div className="st-grid">
+      <nav className="st-menu" aria-label="Settings sections">{visible.map(({key,title,icon:Icon})=><button key={key} className={tab===key?"st-menu-current":""} onClick={()=>{setTab(key);setError("");setNotice("");}}><Icon size={18}/><span>{title}</span><ChevronRight size={15}/></button>)}</nav>
+      <section className="st-work">
+        {tab==="overview"&&<Overview state={state}/>}
+        {tab==="organization"&&can("organization.write")&&<OrganizationForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="branches"&&can("branches.write")&&<BranchForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="products"&&(can("products.propose")||can("products.approve"))&&<ProductForm state={state} canPropose={can("products.propose")} canApprove={can("products.approve")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="roles"&&can("roles.write")&&<RoleForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="staff"&&can("staff.write")&&<StaffForm state={state} canGrantAdmin={can("staff.grant_admin")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="security"&&can("security.write")&&<SecurityForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="audit"&&<AuditList state={state}/>}
+      </section>
+    </div>
+  </main>;
+}
+function Gate({ready,onDone}:{ready:boolean;onDone:()=>Promise<unknown>}){
+  const [form,setForm]=useState({name:"",phone:"",password:""});
+  const [error,setError]=useState("");
+  async function submit(event:FormEvent){
+    event.preventDefault();setError("");
+    try{await call(ready?"login":"setup",form);await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}
+  }
+  const set=(key:keyof typeof form)=>(event:ChangeEvent<HTMLInputElement>)=>setForm({...form,[key]:event.target.value});
+  return <main className="st-wrap"><form className="st-work" onSubmit={submit}><h1>{ready?"Staff sign in":"Create the first administrator"}</h1>
+    <p className="st-sub">{ready?"Use the phone number and password for your staff role.":"This account can appoint other administrators, managers, officers and custom roles. No default password is built in."}</p>
+    {!ready&&<label className="field"><span>Full name</span><input value={form.name} onChange={set("name")} autoComplete="name"/></label>}
+    <label className="field"><span>Ghana mobile number</span><input value={form.phone} onChange={set("phone")} inputMode="tel" autoComplete="username" placeholder="024 000 0000"/></label>
+    <label className="field"><span>Password</span><input type="password" value={form.password} onChange={set("password")} autoComplete={ready?"current-password":"new-password"}/></label>
+    {error&&<p className="calc-error" role="alert">{error}</p>}
+    <button className="st-primary" type="submit">{ready?"Sign in":"Create administrator"}</button>
+  </form></main>;
+}
+function PasswordGate({onDone}:{onDone:()=>Promise<unknown>}){
+  const [password,setPassword]=useState("");const [error,setError]=useState("");
+  return <main className="st-wrap"><form className="st-work" onSubmit={async event=>{event.preventDefault();try{await call("password",{password});await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}}}><h1>Replace the temporary password</h1>
+    <label className="field"><span>New password</span><input type="password" value={password} onChange={event=>setPassword(event.target.value)}/></label>
+    {error&&<p className="calc-error" role="alert">{error}</p>}<button className="st-primary" type="submit">Save password</button></form></main>;
+}
+function Overview({state}:{state:State}){
+  const approved=state.products.filter(item=>item.status==="approved").length;
+  const admins=state.staff.filter(item=>item.roleId==="super"&&item.status==="active").length;
+  return <><h2>Control status</h2><div className="st-readiness"><div><strong>Administrators</strong><span>{admins} active</span></div><div><strong>Approved products</strong><span>{approved}</span></div><div><strong>Financial posting</strong><span>Off</span></div><div><strong>SMS</strong><span>{state.smsEnabled?"Connected":"Off until Arkesel is connected"}</span></div></div>
+    <p className="st-sub">Branch managers approve up to each product’s branch limit. Amounts above that also need Head Office. The person who drafts a product cannot approve it.</p></>;
+}
+function OrganizationForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+  const [form,setForm]=useState(state.organization);
+  return <form onSubmit={async event=>{event.preventDefault();try{await call("organization",form);await onSaved("Company profile saved.");}catch(e){onError(e instanceof Error?e.message:"Save failed");}}}><h2>Company profile</h2><div className="st-fields">
+    <label><span>Registered name</span><input value={form.legalName} onChange={e=>setForm({...form,legalName:e.target.value})}/></label>
+    <label><span>Registration number</span><input value={form.registrationNumber} onChange={e=>setForm({...form,registrationNumber:e.target.value})}/></label>
+    <label><span>City</span><input value={form.city} onChange={e=>setForm({...form,city:e.target.value})}/></label>
+    <label><span>Phone</span><input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
+    <label><span>Address</span><input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
+  </div><button className="st-primary" type="submit">Save company profile</button></form>;
+}
+function BranchForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+  const [code,setCode]=useState("");const [name,setName]=useState("");
+  return <div><h2>Branches</h2><div className="st-branches">{state.branches.map(branch=><div key={branch.id}><span><Building2 size={20}/></span><div><b>{branch.name}</b><small>{branch.code}</small></div><button className="st-primary" type="button" onClick={async()=>{try{await call("branches/active",{id:branch.id,active:!branch.active});await onSaved(branch.active?"Branch closed.":"Branch reopened.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{branch.active?"Close":"Reopen"}</button></div>)}</div>
+    <form className="st-fields" onSubmit={async event=>{event.preventDefault();try{await call("branches",{code,name});setCode("");setName("");await onSaved("Branch added.");}catch(e){onError(e instanceof Error?e.message:"Could not add branch");}}}>
+      <label><span>Code</span><input value={code} onChange={e=>setCode(e.target.value)} placeholder="KSI-HO"/></label>
+      <label><span>Name</span><input value={name} onChange={e=>setName(e.target.value)}/></label>
+      <button className="st-primary" type="submit"><Plus size={16}/> Add branch</button>
+    </form></div>;
+}
+function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;canPropose:boolean;canApprove:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+  const [product,setProduct]=useState<Product>(blankProduct());
+  const [sample,setSample]=useState({principal:"1000",term:"3",income:"2500"});
+  const preview=useMemo<PriceResult|null>(()=>{try{return priceProduct(product,Math.round(Number(sample.principal)*100),Number(sample.term),Math.round(Number(sample.income)*100));}catch{return null;}},[product,sample]);
+  const set=<K extends keyof Product>(key:K,value:Product[K])=>setProduct(current=>({...current,[key]:value}));
+  return <div><h2>Loan product rules</h2><p className="st-sub">Processing fee can be a fixed amount plus a percentage of principal, with an optional cap. Late charge is annual, only on the unpaid instalment, and only after the grace period. A second officer must approve before a version is used.</p>
+    {canPropose&&<form onSubmit={async event=>{event.preventDefault();try{await call("products",{product});await onSaved("Draft saved. Submit it for a second officer to approve.");}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
+      <div className="st-fields">
+        <label><span>Code</span><input value={product.code} onChange={e=>set("code",e.target.value.toUpperCase())}/></label>
+        <label><span>Name</span><input value={product.name} onChange={e=>set("name",e.target.value)}/></label>
+        <label><span>Interest method</span><select value={product.method} onChange={e=>set("method",e.target.value as Product["method"])}><option value="FLAT">Flat</option><option value="REDUCING">Reducing balance</option></select></label>
+        <label><span>Frequency</span><select value={product.frequency} onChange={e=>set("frequency",e.target.value as Product["frequency"])}><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option></select></label>
+        <label><span>Annual interest %</span><input value={product.annualRatePercent} onChange={e=>set("annualRatePercent",e.target.value)} inputMode="decimal"/></label>
+        <label><span>Late annual %</span><input value={product.lateAnnualRatePercent} onChange={e=>set("lateAnnualRatePercent",e.target.value)} inputMode="decimal"/></label>
+        <label><span>Grace days</span><input value={product.graceDays} onChange={e=>set("graceDays",Number(e.target.value))} inputMode="numeric"/></label>
+        <label><span>Processing fee GHS</span><input value={(product.processingFeePesewas/100).toString()} onChange={e=>set("processingFeePesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Processing fee %</span><input value={(product.processingFeeBps/100).toString()} onChange={e=>set("processingFeeBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Fee cap GHS, blank for none</span><input value={product.processingFeeCapPesewas==null?"":(product.processingFeeCapPesewas/100).toString()} onChange={e=>set("processingFeeCapPesewas",e.target.value.trim()?Math.round(Number(e.target.value)*100):null)} inputMode="decimal"/></label>
+        <label><span>Collateral fixed GHS</span><input value={(product.collateralFixedPesewas/100).toString()} onChange={e=>set("collateralFixedPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Collateral %</span><input value={(product.collateralBps/100).toString()} onChange={e=>set("collateralBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Risk premium %</span><input value={(product.riskPremiumBps/100).toString()} onChange={e=>set("riskPremiumBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Minimum months</span><input value={product.minTermMonths} onChange={e=>set("minTermMonths",Number(e.target.value))} inputMode="numeric"/></label>
+        <label><span>Maximum months</span><input value={product.maxTermMonths} onChange={e=>set("maxTermMonths",Number(e.target.value))} inputMode="numeric"/></label>
+        <label><span>Minimum principal GHS</span><input value={(product.minPrincipalPesewas/100).toString()} onChange={e=>set("minPrincipalPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Maximum principal GHS</span><input value={(product.maxPrincipalPesewas/100).toString()} onChange={e=>set("maxPrincipalPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Branch can approve up to GHS</span><input value={(product.branchApprovalLimitPesewas/100).toString()} onChange={e=>set("branchApprovalLimitPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Max instalment of income %</span><input value={(product.maxInstallmentToIncomeBps/100).toString()} onChange={e=>set("maxInstallmentToIncomeBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Minimum guarantors</span><input value={product.minGuarantors} onChange={e=>set("minGuarantors",Number(e.target.value))} inputMode="numeric"/></label>
+        <label><span>Early settlement</span><select value={product.earlySettlement} onChange={e=>{const early=e.target.value as Product["earlySettlement"];setProduct(current=>({...current,earlySettlement:early,unearnedRebateBps:early==="CONTRACTUAL_REMAINING"?0:early==="REDUCING_ACCRUED"?10000:current.unearnedRebateBps}));}}><option value="REBATE_UNEARNED_INTEREST">Rebate unearned interest</option><option value="REDUCING_ACCRUED">Charge accrued reducing interest</option><option value="CONTRACTUAL_REMAINING">Charge the full remaining contract</option></select></label>
+        <label><span>Unearned interest rebate %</span><input value={(product.unearnedRebateBps/100).toString()} onChange={e=>set("unearnedRebateBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+        <label><span>Overpayment</span><select value={product.surplus} onChange={e=>set("surplus",e.target.value as Product["surplus"])}><option value="REJECT">Reject</option><option value="HOLD_SUSPENSE">Hold as suspense</option></select></label>
+      </div>
+      <div className="st-fields">
+        <label><span>Sample principal GHS</span><input value={sample.principal} onChange={e=>setSample({...sample,principal:e.target.value})}/></label>
+        <label><span>Sample months</span><input value={sample.term} onChange={e=>setSample({...sample,term:e.target.value})}/></label>
+        <label><span>Sample monthly income GHS</span><input value={sample.income} onChange={e=>setSample({...sample,income:e.target.value})}/></label>
+      </div>
+      {preview&&<div className="st-readiness"><div><strong>Fee</strong><span>{money(preview.processingFeePesewas)}</span></div><div><strong>Interest</strong><span>{product.method==="FLAT"?money(preview.interestPesewas):"Priced on the reducing schedule"}</span></div><div><strong>Example late charge</strong><span>{money(preview.penaltyExamplePesewas)} on GH₵ 1,000 after 10 days</span></div><div><strong>Approval</strong><span>{preview.approvalChain.join(" → ")}</span></div></div>}
+      {preview&&!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}
+      <button className="st-primary" type="submit"><SlidersHorizontal size={16}/> Save draft</button>
+    </form>}
+    <div className="st-table-wrap"><table><thead><tr><th>Product</th><th>Version</th><th>Status</th><th></th></tr></thead><tbody>{state.products.map(item=><tr key={item.id}><td><strong>{item.name}</strong><small>{item.code} · {item.annualRatePercent}% · fee {(item.processingFeeBps/100).toFixed(2)}%</small></td><td>{item.version}</td><td>{item.status}</td><td>{item.status==="draft"&&canPropose&&<button className="st-primary" type="button" onClick={async()=>{try{await call("products/submit",{id:item.id});await onSaved("Submitted for approval.");}catch(e){onError(e instanceof Error?e.message:"Submit failed");}}}>Submit</button>}{item.status==="pending"&&canApprove&&<button className="st-primary" type="button" onClick={async()=>{try{await call("products/decide",{id:item.id,approve:true});await onSaved("Product approved.");}catch(e){onError(e instanceof Error?e.message:"Approval failed");}}}>Approve</button>}</td></tr>)}</tbody></table></div>
+  </div>;
+}
+function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+  const [name,setName]=useState("");const [description,setDescription]=useState("");
+  const [permissions,setPermissions]=useState<Permission[]>(["lending.quote","customers.read"]);
+  function toggle(permission:Permission){setPermissions(current=>current.includes(permission)?current.filter(item=>item!==permission):[...current,permission]);}
+  return <div><h2>Roles</h2><p className="st-sub">Built-in positions stay fixed. Add a role when the nine standard positions are not enough. You can only grant permissions you already hold, and a custom role cannot appoint administrators.</p>
+    <div className="st-table-wrap"><table><thead><tr><th>Role</th><th>Permissions</th></tr></thead><tbody>{state.roles.map(role=><tr key={role.id}><td><strong>{role.name}</strong><small>{role.system?"Built-in":"Custom"} · {role.description}</small></td><td>{role.permissions.length}</td></tr>)}</tbody></table></div>
+    <form onSubmit={async event=>{event.preventDefault();try{await call("roles",{name,description,permissions});setName("");setDescription("");await onSaved("Role created.");}catch(e){onError(e instanceof Error?e.message:"Could not create role");}}}>
+      <div className="st-fields"><label><span>New role name</span><input value={name} onChange={e=>setName(e.target.value)}/></label><label><span>Description</span><input value={description} onChange={e=>setDescription(e.target.value)}/></label></div>
+      <div className="st-toggle-list">{PERMISSIONS.filter(item=>item!=="staff.grant_admin").map(permission=><label key={permission} className="st-toggle"><span><b>{permission}</b></span><input type="checkbox" checked={permissions.includes(permission)} onChange={()=>toggle(permission)}/></label>)}</div>
+      <button className="st-primary" type="submit"><Plus size={16}/> Create role</button>
+    </form></div>;
+}
+function StaffForm({state,canGrantAdmin,onSaved,onError}:{state:State;canGrantAdmin:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+  const [form,setForm]=useState({name:"",phone:"",roleId:state.roles.find(role=>role.id==="credit")?.id||state.roles[0].id,branchId:state.branches[0]?.id||"",password:""});
+  const [issued,setIssued]=useState("");
+  return <div><h2>Staff and administrators</h2><p className="st-sub">{canGrantAdmin?"You can appoint another Super Administrator as well as every other position.":"You can appoint positions inside your authority. Appointing an administrator requires a Super Administrator."} The temporary password is shown once and must be changed at first sign-in.</p>
+    <div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>{state.staff.map(person=><tr key={person.id}><td><strong>{person.name}</strong></td><td>{person.phone}</td><td>{state.roles.find(role=>role.id===person.roleId)?.name}</td><td>{person.status}</td><td><button className="st-primary" type="button" onClick={async()=>{try{await call("staff/status",{id:person.id,status:person.status==="active"?"suspended":"active"});await onSaved("Staff status updated.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{person.status==="active"?"Suspend":"Restore"}</button></td></tr>)}</tbody></table></div>
+    <form className="st-fields" onSubmit={async event=>{event.preventDefault();setIssued("");try{const result=await call("staff",{...form,branchId:form.branchId||null});setIssued(result.temporaryPassword||"");setForm({...form,name:"",phone:"",password:""});await onSaved("Staff account created.");}catch(e){onError(e instanceof Error?e.message:"Could not create staff");}}}>
+      <label><span>Name</span><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
+      <label><span>Phone</span><input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} placeholder="024 000 0000"/></label>
+      <label><span>Role</span><select value={form.roleId} onChange={e=>setForm({...form,roleId:e.target.value})}>{state.roles.filter(role=>canGrantAdmin||role.id!=="super").map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+      <label><span>Branch, if the role is branch-based</span><select value={form.branchId} onChange={e=>setForm({...form,branchId:e.target.value})}><option value="">All branches</option>{state.branches.filter(branch=>branch.active).map(branch=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+      <label><span>Temporary password</span><input type="text" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label>
+      <button className="st-primary" type="submit"><Plus size={16}/> Create staff account</button>
+    </form>
+    {issued&&<div className="st-inline-info"><LockKeyhole size={16}/>Temporary password: {issued}</div>}
+  </div>;
+}
+function SecurityForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+  const [form,setForm]=useState(state.security);
+  return <form onSubmit={async event=>{event.preventDefault();try{await call("security",form);await onSaved("Security policy saved. Staff MFA remains required.");}catch(e){onError(e instanceof Error?e.message:"Save failed");}}}><h2>Security policy</h2><div className="st-fields">
+    <label><span>Session minutes</span><input value={form.sessionMinutes} onChange={e=>setForm({...form,sessionMinutes:Number(e.target.value)})} inputMode="numeric"/></label>
+    <label><span>Minimum password length</span><input value={form.passwordMinLength} onChange={e=>setForm({...form,passwordMinLength:Number(e.target.value)})} inputMode="numeric"/></label>
+    <label><span>Attempts before lockout</span><input value={form.lockoutAttempts} onChange={e=>setForm({...form,lockoutAttempts:Number(e.target.value)})} inputMode="numeric"/></label>
+    <label><span>Lockout minutes</span><input value={form.lockoutMinutes} onChange={e=>setForm({...form,lockoutMinutes:Number(e.target.value)})} inputMode="numeric"/></label>
+    <label><span>Quiet hour starts</span><input value={form.quietHourStart} onChange={e=>setForm({...form,quietHourStart:Number(e.target.value)})} inputMode="numeric"/></label>
+    <label><span>Quiet hour ends</span><input value={form.quietHourEnd} onChange={e=>setForm({...form,quietHourEnd:Number(e.target.value)})} inputMode="numeric"/></label>
+  </div><p className="st-sub">Staff multi-factor authentication stays on. It takes effect with the company identity provider. SMS is not sent from this screen.</p><button className="st-primary" type="submit">Save security policy</button></form>;
+}
+function AuditList({state}:{state:State}){
+  return <div><h2>Activity</h2><div className="st-table-wrap"><table><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead><tbody>{state.audit.map((event,index)=><tr key={index}><td>{event.at.slice(0,16).replace("T"," ")}</td><td>{event.action}</td><td>{event.detail}</td></tr>)}</tbody></table></div></div>;
+}

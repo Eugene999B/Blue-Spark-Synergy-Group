@@ -32,7 +32,15 @@ Checked items exist as code and automated tests or CI schema checks. They are no
 - [x] Nineteen fixture registers and five packs in Excel, Word, PDF, CSV and ZIP
 - [x] Export endpoint refuses to run as real customer data
 
-## Not completed
+## Institution settings (V0.11)
+- [x] First administrator, with no built-in password
+- [x] Additional administrators, branch managers, credit officers, accountants, cashiers, collections, auditors, customer support, and custom roles
+- [x] Permission checks on the server, including a bar on appointing administrators from a custom role
+- [x] Loan product drafts: interest, processing fee (fixed plus percent, optional cap), collateral, risk premium, late charge, grace days, affordability, guarantors, approval limit
+- [x] A second officer must approve a product
+- [x] Lockout, session length and password rules
+- [ ] Live posting and SMS still off
+
 - [ ] Company identity provider connected
 - [ ] Production database used for operational records
 - [ ] Persistent loan accounts

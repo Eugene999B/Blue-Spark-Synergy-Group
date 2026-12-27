@@ -1,0 +1,426 @@
+/**
+ * Institution control plane. Configures products, fees, penalties and roles.
+ * It does not disburse, collect or send SMS.
+ */
+export const PERMISSIONS = [
+  "organization.write","security.write","branches.write","products.propose","products.approve",
+  "roles.write","staff.write","staff.grant_admin","scope.all","lending.quote","lending.originate",
+  "lending.branch_review","lending.head_office","lending.disburse","lending.collect","lending.reverse",
+  "lending.write_off","finance.read","finance.reconcile","reports.branch","reports.all","audit.read",
+  "customers.read","customers.write","customers.support"
+] as const;
+export type Permission = typeof PERMISSIONS[number];
+
+export type ProductStatus = "draft" | "pending" | "approved" | "retired";
+export type StaffStatus = "active" | "suspended";
+const PHONE = /^\+233[235][0-9]{8}$/;
+const CODE = /^[A-Z0-9][A-Z0-9-]{1,15}$/;
+
+export interface Role { id: string; name: string; system: boolean; description: string; permissions: Permission[] }
+export interface Branch { id: string; code: string; name: string; active: boolean }
+export interface Staff {
+  id: string; name: string; phone: string; roleId: string; branchId: string | null;
+  status: StaffStatus; passwordHash: string; failedAttempts: number; lockedUntil: number | null;
+  mustChangePassword: boolean; createdBy: string | null;
+}
+export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string }
+export interface SecurityPolicy {
+  sessionMinutes: number; passwordMinLength: number; lockoutAttempts: number; lockoutMinutes: number;
+  mfaRequiredForStaff: boolean; quietHourStart: number; quietHourEnd: number;
+}
+export interface Product {
+  id: string; code: string; version: number; name: string; status: ProductStatus;
+  method: "FLAT" | "REDUCING"; frequency: "WEEKLY" | "MONTHLY";
+  annualRatePercent: string; minTermMonths: number; maxTermMonths: number;
+  minPrincipalPesewas: number; maxPrincipalPesewas: number;
+  processingFeePesewas: number; processingFeeBps: number; processingFeeCapPesewas: number | null;
+  collateralFixedPesewas: number; collateralBps: number; riskPremiumBps: number;
+  lateAnnualRatePercent: string; graceDays: number;
+  allocationOrder: ["PENALTY","INTEREST","PRINCIPAL"];
+  surplus: "REJECT" | "HOLD_SUSPENSE";
+  earlySettlement: "CONTRACTUAL_REMAINING" | "REBATE_UNEARNED_INTEREST" | "REDUCING_ACCRUED";
+  unearnedRebateBps: number; allowPartial: boolean; allowTopUp: boolean; allowRefinance: boolean;
+  maxInstallmentToIncomeBps: number; minGuarantors: number;
+  branchApprovalLimitPesewas: number; proposedBy: string | null; approvedBy: string | null;
+}
+export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
+export interface ControlState {
+  organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
+  staff: Staff[]; products: Product[]; audit: AuditEvent[];
+}
+export interface PriceResult {
+  processingFeePesewas: number; collateralPesewas: number; riskPremiumPesewas: number;
+  interestPesewas: number; repaymentPesewas: number; instalments: number; instalmentPesewas: number;
+  netBeforeOldLoanPesewas: number; penaltyExamplePesewas: number; eligible: boolean; reasons: string[];
+  approvalChain: string[];
+}
+
+const ALL = [...PERMISSIONS];
+function role(id: string, name: string, description: string, permissions: Permission[]): Role {
+  return { id, name, system: true, description, permissions };
+}
+export function emptyState(): ControlState {
+  return {
+    organization: { legalName: "Blue Spark Synergy Group", city: "", address: "", phone: "", registrationNumber: "" },
+    security: { sessionMinutes: 30, passwordMinLength: 12, lockoutAttempts: 5, lockoutMinutes: 15, mfaRequiredForStaff: true, quietHourStart: 20, quietHourEnd: 7 },
+    branches: [],
+    roles: [
+      role("super", "Super Administrator", "Configures the institution and can appoint other administrators.", ALL),
+      role("head", "Head Office", "Final credit decisions, policy approval and institution reports.", ["products.approve","lending.head_office","lending.reverse","lending.write_off","reports.all","staff.write","branches.write","customers.read","audit.read","finance.read","scope.all"]),
+      role("manager", "Branch Manager", "Branch review, local staff and branch reports.", ["lending.branch_review","lending.originate","staff.write","customers.read","customers.write","reports.branch"]),
+      role("credit", "Credit Officer", "Registers customers and proposes applications and products.", ["lending.originate","lending.quote","customers.read","customers.write","products.propose"]),
+      role("accountant", "Accountant", "Reads the books and prepares reconciliation.", ["finance.read","finance.reconcile","reports.branch","audit.read"]),
+      role("cashier", "Cashier / Teller", "Records approved disbursements and receipts. Posting stays disabled.", ["lending.disburse","lending.collect","lending.quote"]),
+      role("collections", "Collections Officer", "Follows due and overdue instalments.", ["lending.collect","customers.read","customers.support","reports.branch"]),
+      role("auditor", "Auditor", "Read-only evidence across branches.", ["audit.read","finance.read","reports.all","customers.read","scope.all"]),
+      role("support", "Customer Support", "Profile and notice support. No credit approval.", ["customers.read","customers.support"])
+    ],
+    staff: [], products: [], audit: []
+  };
+}
+
+export function normalizePhone(raw: string): string {
+  const s = raw.trim().replace(/[ -]/g, "");
+  const p = s.startsWith("0") ? "+233" + s.slice(1) : s.startsWith("233") ? "+" + s : s;
+  if (!PHONE.test(p)) throw new Error("Use a Ghana mobile number.");
+  return p;
+}
+export function checkPassword(password: string, min: number): void {
+  if (password.length < min || password.length > 200) throw new Error("Password must be " + min + "–200 characters.");
+  if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) throw new Error("Password needs upper case, lower case and a digit.");
+}
+
+export function mulBps(amount: number, bps: number): number {
+  if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(bps) || bps < 0) throw new Error("Invalid percentage amount.");
+  const product = BigInt(amount) * BigInt(bps);
+  return Number(divHalfEven(product, BigInt(10000)));
+}
+export function divHalfEven(numerator: bigint, denominator: bigint): bigint {
+  if (denominator <= BigInt(0)) throw new Error("Invalid divisor.");
+  const negative = numerator < BigInt(0);
+  const value = negative ? -numerator : numerator;
+  let q = value / denominator;
+  const r = value % denominator;
+  const twice = r * BigInt(2);
+  if (twice > denominator || (twice === denominator && q % BigInt(2) === BigInt(1))) q += BigInt(1);
+  return negative ? -q : q;
+}
+export function percentMillionths(value: string): number {
+  if (!/^(0|[1-9]\d?)(\.\d{1,4})?$/.test(value)) throw new Error("Enter a percentage from 0 to 100 with up to four decimals.");
+  const [whole, fraction = ""] = value.split(".");
+  const millionths = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, "0"));
+  if (millionths > 100_000_000) throw new Error("Percentage cannot exceed 100.");
+  return millionths;
+}
+export function penaltyPesewas(unpaid: number, annualRatePercent: string, graceDays: number, daysLate: number): number {
+  if (!Number.isSafeInteger(unpaid) || unpaid < 0 || graceDays < 0 || daysLate < 0) throw new Error("Invalid penalty input.");
+  const chargeDays = Math.max(0, daysLate - graceDays);
+  if (unpaid === 0 || chargeDays === 0) return 0;
+  const numerator = BigInt(unpaid) * BigInt(percentMillionths(annualRatePercent)) * BigInt(chargeDays);
+  return Number(divHalfEven(numerator, BigInt("36500000000")));
+}
+export function flatInterestPesewas(principal: number, annualRatePercent: string, months: number): number {
+  const numerator = BigInt(principal) * BigInt(percentMillionths(annualRatePercent)) * BigInt(months);
+  return Number(divHalfEven(numerator, BigInt("1200000000")));
+}
+
+function audit(state: ControlState, actorId: string, action: string, detail: string): void {
+  state.audit.unshift({ at: new Date().toISOString(), actorId, action, detail: detail.slice(0, 240) });
+  state.audit = state.audit.slice(0, 500);
+}
+function actorOf(state: ControlState, actorId: string): Staff {
+  const actor = state.staff.find(s => s.id === actorId);
+  if (!actor || actor.status !== "active") throw new Error("Your account cannot perform this action.");
+  return actor;
+}
+export function permissionsOf(state: ControlState, staff: Staff): Permission[] {
+  return state.roles.find(r => r.id === staff.roleId)?.permissions ?? [];
+}
+function requirePermission(state: ControlState, actorId: string, permission: Permission): Staff {
+  const actor = actorOf(state, actorId);
+  if (!permissionsOf(state, actor).includes(permission)) throw new Error("You do not have permission for this action.");
+  return actor;
+}
+function branchOk(state: ControlState, actor: Staff, branchId: string | null, needsAll: boolean): void {
+  if (needsAll && actor.branchId) throw new Error("This action is limited to an all-branch role.");
+  if (!needsAll && actor.branchId && actor.branchId !== branchId) throw new Error("You can only manage your own branch.");
+}
+
+export function addFirstAdministrator(state: ControlState, input: { name: string; phone: string; password: string }, passwordHash: string): Staff {
+  if (state.staff.some(s => s.roleId === "super" && s.status === "active")) throw new Error("An administrator already exists.");
+  const phone = normalizePhone(input.phone);
+  checkPassword(input.password, state.security.passwordMinLength);
+  if (input.password.includes(phone.slice(-9))) throw new Error("Password must not contain the phone number.");
+  const name = cleanName(input.name);
+  const staff: Staff = { id: crypto.randomUUID(), name, phone, roleId: "super", branchId: null, status: "active", passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePassword: false, createdBy: null };
+  state.staff.push(staff);
+  audit(state, staff.id, "control.setup", "First administrator created");
+  return staff;
+}
+
+export function createBranch(state: ControlState, actorId: string, input: { code: string; name: string }): Branch {
+  requirePermission(state, actorId, "branches.write");
+  const code = input.code.trim().toUpperCase();
+  const name = input.name.trim();
+  if (!CODE.test(code)) throw new Error("Branch code must be 2–16 letters or digits.");
+  if (name.length < 3 || name.length > 80) throw new Error("Branch name must be 3–80 characters.");
+  if (state.branches.some(b => b.code === code)) throw new Error("That branch code already exists.");
+  const branch = { id: crypto.randomUUID(), code, name, active: true };
+  state.branches.push(branch);
+  audit(state, actorId, "branch.create", code);
+  return branch;
+}
+export function setBranchActive(state: ControlState, actorId: string, branchId: string, active: boolean): void {
+  requirePermission(state, actorId, "branches.write");
+  const branch = state.branches.find(b => b.id === branchId);
+  if (!branch) throw new Error("Branch not found.");
+  if (!active && state.staff.some(s => s.branchId === branchId && s.status === "active")) throw new Error("Move active staff before closing this branch.");
+  branch.active = active;
+  audit(state, actorId, active ? "branch.reopen" : "branch.close", branch.code);
+}
+
+export function createRole(state: ControlState, actorId: string, input: { name: string; description: string; permissions: Permission[] }): Role {
+  const actor = requirePermission(state, actorId, "roles.write");
+  const held = new Set(permissionsOf(state, actor));
+  const name = input.name.trim();
+  if (name.length < 3 || name.length > 60) throw new Error("Role name must be 3–60 characters.");
+  if (state.roles.some(r => r.name.toLowerCase() === name.toLowerCase())) throw new Error("A role with that name already exists.");
+  const permissions = uniquePermissions(input.permissions);
+  if (permissions.includes("staff.grant_admin")) throw new Error("Only the built-in Super Administrator can appoint administrators.");
+  if (permissions.some(p => !held.has(p))) throw new Error("You cannot grant a permission you do not hold.");
+  const created: Role = { id: crypto.randomUUID(), name, system: false, description: input.description.trim().slice(0, 180), permissions };
+  state.roles.push(created);
+  audit(state, actorId, "role.create", name);
+  return created;
+}
+export function updateRole(state: ControlState, actorId: string, roleId: string, permissions: Permission[]): void {
+  const actor = requirePermission(state, actorId, "roles.write");
+  const target = state.roles.find(r => r.id === roleId);
+  if (!target) throw new Error("Role not found.");
+  if (target.system) throw new Error("Built-in roles stay fixed so duties cannot be silently widened.");
+  const held = new Set(permissionsOf(state, actor));
+  const next = uniquePermissions(permissions);
+  if (next.includes("staff.grant_admin") || next.some(p => !held.has(p))) throw new Error("That permission set is not allowed.");
+  target.permissions = next;
+  audit(state, actorId, "role.update", target.name);
+}
+
+export function createStaff(state: ControlState, actorId: string, input: { name: string; phone: string; roleId: string; branchId: string | null; password: string }, passwordHash: string): Staff {
+  const actor = requirePermission(state, actorId, "staff.write");
+  const role = state.roles.find(r => r.id === input.roleId);
+  if (!role) throw new Error("Choose a role.");
+  const grantingAdmin = role.id === "super" || role.permissions.includes("staff.grant_admin");
+  if (grantingAdmin && !permissionsOf(state, actor).includes("staff.grant_admin")) throw new Error("Only a Super Administrator can appoint another administrator.");
+  const needsAll = role.permissions.includes("scope.all") || role.id === "super";
+  const branchId = needsAll ? null : input.branchId;
+  if (!needsAll) {
+    if (!branchId || !state.branches.some(b => b.id === branchId && b.active)) throw new Error("Choose an active branch.");
+  }
+  branchOk(state, actor, branchId, needsAll && role.id === "super");
+  if (actor.branchId && needsAll) throw new Error("A branch-limited officer cannot appoint an all-branch role.");
+  const phone = normalizePhone(input.phone);
+  if (state.staff.some(s => s.phone === phone)) throw new Error("That phone number is already on the staff list.");
+  checkPassword(input.password, state.security.passwordMinLength);
+  const staff: Staff = { id: crypto.randomUUID(), name: cleanName(input.name), phone, roleId: role.id, branchId, status: "active", passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePassword: true, createdBy: actorId };
+  state.staff.push(staff);
+  audit(state, actorId, "staff.create", role.name);
+  return staff;
+}
+export function setStaffStatus(state: ControlState, actorId: string, staffId: string, status: StaffStatus): void {
+  const actor = requirePermission(state, actorId, "staff.write");
+  const target = state.staff.find(s => s.id === staffId);
+  if (!target) throw new Error("Staff member not found.");
+  if (target.id === actor.id && status === "suspended") throw new Error("You cannot suspend your own account.");
+  const targetRole = state.roles.find(r => r.id === target.roleId);
+  if (targetRole?.id === "super" && !permissionsOf(state, actor).includes("staff.grant_admin")) throw new Error("Only a Super Administrator can change an administrator.");
+  if (status === "suspended" && target.roleId === "super" && target.status === "active") {
+    const remaining = state.staff.filter(s => s.roleId === "super" && s.status === "active" && s.id !== target.id).length;
+    if (remaining < 1) throw new Error("Keep at least one active Super Administrator.");
+  }
+  branchOk(state, actor, target.branchId, false);
+  target.status = status;
+  if (status === "suspended") { target.failedAttempts = 0; target.lockedUntil = null; }
+  audit(state, actorId, status === "active" ? "staff.restore" : "staff.suspend", target.roleId);
+}
+export function changePassword(state: ControlState, staffId: string, nextPassword: string, passwordHash: string): void {
+  const staff = actorOf(state, staffId);
+  checkPassword(nextPassword, state.security.passwordMinLength);
+  if (nextPassword.includes(staff.phone.slice(-9))) throw new Error("Password must not contain the phone number.");
+  staff.passwordHash = passwordHash;
+  staff.mustChangePassword = false;
+  staff.failedAttempts = 0;
+  staff.lockedUntil = null;
+  audit(state, staffId, "staff.password", "Password changed");
+}
+
+export function recordFailure(state: ControlState, phone: string, now: number): void {
+  const staff = state.staff.find(s => s.phone === phone);
+  if (!staff || staff.status !== "active") return;
+  staff.failedAttempts += 1;
+  if (staff.failedAttempts >= state.security.lockoutAttempts) {
+    staff.lockedUntil = now + state.security.lockoutMinutes * 60_000;
+    staff.failedAttempts = 0;
+    audit(state, staff.id, "staff.lockout", "Too many attempts");
+  }
+}
+export function assertCanSignIn(staff: Staff, now: number): void {
+  if (staff.status !== "active") throw new Error("This account is suspended.");
+  if (staff.lockedUntil && staff.lockedUntil > now) throw new Error("This account is temporarily locked.");
+}
+export function recordSuccess(staff: Staff): void {
+  staff.failedAttempts = 0;
+  staff.lockedUntil = null;
+}
+
+export function saveOrganization(state: ControlState, actorId: string, input: Organization): void {
+  requirePermission(state, actorId, "organization.write");
+  const legalName = input.legalName.trim();
+  if (legalName.length < 3 || legalName.length > 120) throw new Error("Enter the registered company name.");
+  const phone = input.phone.trim() ? normalizePhone(input.phone) : "";
+  state.organization = {
+    legalName, city: input.city.trim().slice(0, 80), address: input.address.trim().slice(0, 180),
+    phone, registrationNumber: input.registrationNumber.trim().slice(0, 40)
+  };
+  audit(state, actorId, "organization.update", legalName);
+}
+export function saveSecurity(state: ControlState, actorId: string, input: SecurityPolicy): void {
+  requirePermission(state, actorId, "security.write");
+  if (!Number.isInteger(input.sessionMinutes) || input.sessionMinutes < 5 || input.sessionMinutes > 240) throw new Error("Session length must be 5–240 minutes.");
+  if (!Number.isInteger(input.passwordMinLength) || input.passwordMinLength < 12 || input.passwordMinLength > 64) throw new Error("Minimum password length must be 12–64.");
+  if (!Number.isInteger(input.lockoutAttempts) || input.lockoutAttempts < 3 || input.lockoutAttempts > 10) throw new Error("Lockout attempts must be 3–10.");
+  if (!Number.isInteger(input.lockoutMinutes) || input.lockoutMinutes < 5 || input.lockoutMinutes > 1440) throw new Error("Lockout must be 5–1440 minutes.");
+  if (!Number.isInteger(input.quietHourStart) || !Number.isInteger(input.quietHourEnd) || input.quietHourStart < 0 || input.quietHourStart > 23 || input.quietHourEnd < 0 || input.quietHourEnd > 23) throw new Error("Quiet hours must be hours of the day.");
+  state.security = { ...input, mfaRequiredForStaff: true };
+  audit(state, actorId, "security.update", "Security policy saved");
+}
+
+function money(value: number, label: string): number {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 10_000_000_000) throw new Error(label + " is out of range.");
+  return value;
+}
+export function saveProduct(state: ControlState, actorId: string, input: Product): Product {
+  requirePermission(state, actorId, "products.propose");
+  const code = input.code.trim().toUpperCase();
+  if (!CODE.test(code)) throw new Error("Product code must be 2–16 letters or digits.");
+  const name = input.name.trim();
+  if (name.length < 3 || name.length > 80) throw new Error("Product name must be 3–80 characters.");
+  percentMillionths(input.annualRatePercent);
+  percentMillionths(input.lateAnnualRatePercent);
+  if (!Number.isInteger(input.minTermMonths) || !Number.isInteger(input.maxTermMonths) || !Number.isInteger(input.graceDays) || !Number.isInteger(input.minGuarantors) || !Number.isInteger(input.processingFeeBps) || !Number.isInteger(input.collateralBps) || !Number.isInteger(input.riskPremiumBps) || !Number.isInteger(input.unearnedRebateBps) || !Number.isInteger(input.maxInstallmentToIncomeBps)) throw new Error("Terms, days and percentages must be whole numbers.");
+  if (input.minTermMonths < 1 || input.maxTermMonths > 60 || input.minTermMonths > input.maxTermMonths) throw new Error("Term must sit inside 1–60 months.");
+  const minPrincipal = money(input.minPrincipalPesewas, "Minimum principal");
+  const maxPrincipal = money(input.maxPrincipalPesewas, "Maximum principal");
+  if (minPrincipal < 100 || minPrincipal > maxPrincipal) throw new Error("Principal limits are invalid.");
+  if (input.graceDays < 0 || input.graceDays > 90) throw new Error("Grace days must be 0–90.");
+  if (input.processingFeeBps > 10_000 || input.collateralBps > 10_000 || input.riskPremiumBps > 5_000 || input.unearnedRebateBps > 10_000 || input.maxInstallmentToIncomeBps < 500 || input.maxInstallmentToIncomeBps > 10_000) throw new Error("A percentage is outside the allowed range.");
+  if (input.minGuarantors < 1 || input.minGuarantors > 5) throw new Error("Guarantors must be 1–5.");
+  const branchLimit = money(input.branchApprovalLimitPesewas, "Branch approval limit");
+  if (branchLimit > maxPrincipal) throw new Error("Branch approval limit cannot exceed the product maximum.");
+  if (input.earlySettlement === "CONTRACTUAL_REMAINING" && input.unearnedRebateBps !== 0) throw new Error("Full contractual settlement cannot hide a rebate.");
+  if (input.earlySettlement === "REDUCING_ACCRUED" && input.unearnedRebateBps !== 10_000) throw new Error("Reducing settlement waives unearned scheduled interest in full.");
+  if (input.allocationOrder.join(",") !== "PENALTY,INTEREST,PRINCIPAL") throw new Error("Receipts must clear penalty, then interest, then principal.");
+  const versions = state.products.filter(p => p.code === code);
+  const version = versions.reduce((m, p) => Math.max(m, p.version), 0) + 1;
+  const product: Product = {
+    ...input, id: crypto.randomUUID(), code, version, name, status: "draft",
+    processingFeePesewas: money(input.processingFeePesewas, "Processing fee"),
+    processingFeeCapPesewas: input.processingFeeCapPesewas == null ? null : money(input.processingFeeCapPesewas, "Fee cap"),
+    collateralFixedPesewas: money(input.collateralFixedPesewas, "Collateral"),
+    proposedBy: actorId, approvedBy: null, allocationOrder: ["PENALTY", "INTEREST", "PRINCIPAL"]
+  };
+  state.products.push(product);
+  audit(state, actorId, "product.draft", code + " v" + version);
+  return product;
+}
+export function submitProduct(state: ControlState, actorId: string, productId: string): void {
+  requirePermission(state, actorId, "products.propose");
+  const product = state.products.find(p => p.id === productId);
+  if (!product || product.status !== "draft") throw new Error("Only a draft product can be submitted.");
+  product.status = "pending";
+  audit(state, actorId, "product.submit", product.code + " v" + product.version);
+}
+export function decideProduct(state: ControlState, actorId: string, productId: string, approve: boolean): void {
+  const actor = requirePermission(state, actorId, "products.approve");
+  const product = state.products.find(p => p.id === productId);
+  if (!product || product.status !== "pending") throw new Error("This product is not waiting for approval.");
+  if (product.proposedBy === actor.id) throw new Error("You cannot approve a product you proposed.");
+  if (!approve) {
+    product.status = "draft";
+    audit(state, actorId, "product.return", product.code);
+    return;
+  }
+  for (const other of state.products) {
+    if (other.code === product.code && other.status === "approved") other.status = "retired";
+  }
+  product.status = "approved";
+  product.approvedBy = actor.id;
+  audit(state, actorId, "product.approve", product.code + " v" + product.version);
+}
+
+export function priceProduct(product: Product, principalPesewas: number, termMonths: number, incomePesewas: number, sampleOverduePesewas = 100_000, sampleDaysLate = 10): PriceResult {
+  const reasons: string[] = [];
+  if (principalPesewas < product.minPrincipalPesewas || principalPesewas > product.maxPrincipalPesewas) reasons.push("Principal is outside this product.");
+  if (termMonths < product.minTermMonths || termMonths > product.maxTermMonths) reasons.push("Term is outside this product.");
+  let fee = product.processingFeePesewas + mulBps(principalPesewas, product.processingFeeBps);
+  if (product.processingFeeCapPesewas != null) fee = Math.min(fee, product.processingFeeCapPesewas);
+  const collateral = product.collateralFixedPesewas + mulBps(principalPesewas, product.collateralBps);
+  const risk = mulBps(principalPesewas, product.riskPremiumBps);
+  const interest = product.method === "FLAT" ? flatInterestPesewas(principalPesewas, product.annualRatePercent, termMonths) : 0;
+  const repayment = principalPesewas + interest;
+  const instalments = product.frequency === "WEEKLY" ? termMonths * 4 : termMonths;
+  const instalment = Math.ceil(repayment / instalments);
+  if (incomePesewas > 0 && instalment > mulBps(incomePesewas, product.maxInstallmentToIncomeBps)) reasons.push("Instalment is above the affordability limit.");
+  const chain = principalPesewas <= product.branchApprovalLimitPesewas
+    ? ["Credit Officer", "Branch Manager"]
+    : ["Credit Officer", "Branch Manager", "Head Office"];
+  return {
+    processingFeePesewas: fee, collateralPesewas: collateral, riskPremiumPesewas: risk,
+    interestPesewas: interest, repaymentPesewas: repayment, instalments, instalmentPesewas: instalment,
+    netBeforeOldLoanPesewas: principalPesewas - fee - collateral - risk,
+    penaltyExamplePesewas: penaltyPesewas(sampleOverduePesewas, product.lateAnnualRatePercent, product.graceDays, sampleDaysLate),
+    eligible: reasons.length === 0 && principalPesewas - fee - collateral - risk >= 0,
+    reasons: principalPesewas - fee - collateral - risk < 0 ? ["Fees and collateral exceed principal.", ...reasons] : reasons,
+    approvalChain: chain
+  };
+}
+
+export function publicState(state: ControlState) {
+  return {
+    organization: state.organization,
+    security: state.security,
+    branches: state.branches,
+    roles: state.roles,
+    products: state.products,
+    audit: state.audit,
+    staff: state.staff.map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })),
+    postingEnabled: false,
+    smsEnabled: false
+  };
+}
+export function maskPhone(phone: string): string {
+  return phone.slice(0, 6) + "****" + phone.slice(-3);
+}
+function uniquePermissions(values: Permission[]): Permission[] {
+  const set = new Set<Permission>();
+  for (const value of values) {
+    if (!PERMISSIONS.includes(value)) throw new Error("Unknown permission.");
+    set.add(value);
+  }
+  return [...set];
+}
+function cleanName(name: string): string {
+  const clean = name.trim().replace(/\s+/g, " ");
+  if (clean.length < 3 || clean.length > 80) throw new Error("Enter the person's name.");
+  return clean;
+}
+export function blankProduct(code = "WK-01"): Product {
+  return {
+    id: "", code, version: 0, name: "Working capital", status: "draft", method: "FLAT", frequency: "WEEKLY",
+    annualRatePercent: "24", minTermMonths: 1, maxTermMonths: 6, minPrincipalPesewas: 50_000, maxPrincipalPesewas: 2_000_000,
+    processingFeePesewas: 0, processingFeeBps: 200, processingFeeCapPesewas: null, collateralFixedPesewas: 0, collateralBps: 0,
+    riskPremiumBps: 0, lateAnnualRatePercent: "12", graceDays: 3, allocationOrder: ["PENALTY", "INTEREST", "PRINCIPAL"],
+    surplus: "REJECT", earlySettlement: "REBATE_UNEARNED_INTEREST", unearnedRebateBps: 10_000, allowPartial: true,
+    allowTopUp: true, allowRefinance: true, maxInstallmentToIncomeBps: 4_000, minGuarantors: 1,
+    branchApprovalLimitPesewas: 500_000, proposedBy: null, approvedBy: null
+  };
+}

@@ -1,6 +1,6 @@
 {
   "name": "blue-spark-web",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0",
@@ -8,21 +8,23 @@
     "start": "next start -H 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test:exports": "node tests/exports-smoke.mjs",
-    "test:navigation": "node tests/navigation-smoke.mjs"
+    "test:navigation": "node tests/navigation-smoke.mjs",
+    "test:control": "node --experimental-strip-types --test tests/control-plane.test.ts"
   },
   "dependencies": {
-    "jszip": "3.10.2",
     "jose": "6.1.0",
-    "pdf-lib": "1.17.1",
+    "jszip": "3.10.2",
+    "lucide-react": "^0.468.0",
     "next": "15.5.31",
+    "pdf-lib": "1.17.1",
+    "pg": "^8.23.1",
     "react": "19.2.9",
-    "react-dom": "19.2.9",
-    "lucide-react": "^0.468.0"
+    "react-dom": "19.2.9"
   },
   "devDependencies": {
-    "typescript": "^5.7.3",
+    "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/node": "^22.0.0"
+    "typescript": "^5.7.3"
   }
 }

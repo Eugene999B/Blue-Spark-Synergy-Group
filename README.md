@@ -78,7 +78,11 @@ External SMS, banking, MoMo, storage and other third-party keys are not reused f
 
 Track what is actually finished in `docs/COMPLETED-FEATURES.md`. Track what must still be true before a live loan in `docs/PRODUCTION-READINESS.md` and `docs/ROADMAP.md`.
 
-The older sections below describe the V0.4 preview. Where they disagree with V0.10 or with `docs/FOUNDATION-GATES.md`, the gates document wins. Login, SMS and financial posting remain off.
+## V0.11 — Institution settings
+
+`/settings` is the control plane for the lending procedure. The first Super Administrator is created there. That account can appoint more administrators and the other positions, or add a custom role. Loan products store the interest method, processing fee (a fixed amount plus a percentage, with an optional cap), collateral, risk premium, late charge, grace days, affordability ratio and the branch approval limit. A second officer must approve a product before it is effective. Passwords are hashed. Posting and SMS remain off.
+
+The older sections below describe the V0.4 preview. Where they disagree with V0.11 or with `docs/FOUNDATION-GATES.md`, the gates document wins.
 
 **Interactive desktop/mobile workflow demonstration:** https://blue-spark-web-production.up.railway.app/operations
 

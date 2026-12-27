@@ -1,0 +1,122 @@
+import { NextResponse } from "next/server";
+import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
+import { cookie, clearCookie, readSession, seal } from "../../../../lib/control/session";
+import { hashPassword, locked, verifyPassword } from "../../../../lib/control/store";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+function json(body: unknown, status = 200, extra?: { name: string; value: string; options: Parameters<NextResponse["cookies"]["set"]>[2] }) {
+  const response = NextResponse.json(body, { status, headers: { "cache-control": "no-store" } });
+  if (extra) response.cookies.set(extra.name, extra.value, extra.options);
+  return response;
+}
+function fail(error: unknown) {
+  const message = error instanceof Error ? error.message : "Request failed";
+  return json({ error: message }, 400);
+}
+async function readBody(request: Request): Promise<Record<string, unknown>> {
+  if (!(request.headers.get("content-type") || "").startsWith("application/json")) throw new Error("JSON request required.");
+  const raw = await request.text();
+  if (raw.length > 40_000) throw new Error("Request is too large.");
+  const data = JSON.parse(raw) as unknown;
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid request.");
+  return data as Record<string, unknown>;
+}
+function originOk(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("host");
+  if (!origin || !host) return false;
+  try { return new URL(origin).host === host; } catch { return false; }
+}
+async function actor(state: ControlState, allowPasswordChange = false): Promise<Staff> {
+  const session = await readSession();
+  if (!session) throw new Error("Sign in required.");
+  const staff = state.staff.find(item => item.id === session.staffId && item.status === "active");
+  if (!staff) throw new Error("Sign in required.");
+  if (staff.mustChangePassword && !allowPasswordChange) throw new Error("Change the temporary password first.");
+  return staff;
+}
+
+export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
+  const { path } = await context.params;
+  const name = path.join("/");
+  if (name === "session") {
+    const session = await readSession();
+    return json({ staffId: session?.staffId ?? null, mustChangePassword: session?.pwd ?? false });
+  }
+  if (name !== "state") return json({ error: "Not found" }, 404);
+  try {
+    return await locked(async state => {
+    const session = await readSession();
+    const staff = state.staff.find(item => item.id === session?.staffId);
+    return json({
+      ready: state.staff.some(item => item.roleId === "super" && item.status === "active"),
+      viewer: staff && staff.status === "active" ? { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword } : null,
+      ...publicState(state)
+    });
+    });
+  } catch (error) { return fail(error); }
+}
+
+export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
+  if (!originOk(request)) return json({ error: "Open this page on its own address before saving." }, 403);
+  const { path } = await context.params;
+  const name = path.join("/");
+  try {
+    const body = await readBody(request);
+    if (name === "setup") {
+      return await locked(async state => {
+        const password = String(body.password || "");
+        const staff = addFirstAdministrator(state, { name: String(body.name || ""), phone: String(body.phone || ""), password }, await hashPassword(password));
+        const token = seal(staff.id, state.security.sessionMinutes, false);
+        return json({ ok: true }, 200, cookie(token, state.security.sessionMinutes));
+      });
+    }
+    if (name === "login") {
+      return await locked(async state => {
+        let phone = "";
+        try { phone = normalizePhone(String(body.phone || "")); } catch { throw new Error("Sign-in failed."); }
+        const staff = state.staff.find(item => item.phone === phone);
+        if (!staff) throw new Error("Sign-in failed.");
+        try { assertCanSignIn(staff, Date.now()); } catch (error) { throw error; }
+        if (!await verifyPassword(String(body.password || ""), staff.passwordHash)) {
+          recordFailure(state, phone, Date.now());
+          return json({ error: "Sign-in failed." }, 400);
+        }
+        recordSuccess(staff);
+        const token = seal(staff.id, state.security.sessionMinutes, staff.mustChangePassword);
+        return json({ ok: true, mustChangePassword: staff.mustChangePassword }, 200, cookie(token, state.security.sessionMinutes));
+      });
+    }
+    if (name === "logout") return json({ ok: true }, 200, clearCookie());
+    if (name === "password") {
+      return await locked(async state => {
+        const staff = await actor(state, true);
+        const password = String(body.password || "");
+        await changePassword(state, staff.id, password, await hashPassword(password));
+        const token = seal(staff.id, state.security.sessionMinutes, false);
+        return json({ ok: true }, 200, cookie(token, state.security.sessionMinutes));
+      });
+    }
+    return await locked(async state => {
+      const staff = await actor(state);
+      if (name === "organization") { saveOrganization(state, staff.id, { legalName: String(body.legalName || ""), city: String(body.city || ""), address: String(body.address || ""), phone: String(body.phone || ""), registrationNumber: String(body.registrationNumber || "") }); return json({ ok: true }); }
+      if (name === "security") { saveSecurity(state, staff.id, body as unknown as SecurityPolicy); return json({ ok: true }); }
+      if (name === "branches") { const branch = createBranch(state, staff.id, { code: String(body.code || ""), name: String(body.name || "") }); return json({ ok: true, id: branch.id }); }
+      if (name === "branches/active") { setBranchActive(state, staff.id, String(body.id || ""), Boolean(body.active)); return json({ ok: true }); }
+      if (name === "roles") { const role = createRole(state, staff.id, { name: String(body.name || ""), description: String(body.description || ""), permissions: (body.permissions as Permission[]) || [] }); return json({ ok: true, id: role.id }); }
+      if (name === "roles/update") { updateRole(state, staff.id, String(body.id || ""), (body.permissions as Permission[]) || []); return json({ ok: true }); }
+      if (name === "staff") {
+        const password = String(body.password || "");
+        const created = createStaff(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), roleId: String(body.roleId || ""), branchId: body.branchId ? String(body.branchId) : null, password }, await hashPassword(password));
+        return json({ ok: true, id: created.id, temporaryPassword: password });
+      }
+      if (name === "staff/status") { setStaffStatus(state, staff.id, String(body.id || ""), body.status === "suspended" ? "suspended" : "active"); return json({ ok: true }); }
+      if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
+      if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
+      if (name === "products/decide") { decideProduct(state, staff.id, String(body.id || ""), Boolean(body.approve)); return json({ ok: true }); }
+      return json({ error: "Not found" }, 404);
+    });
+  } catch (error) { return fail(error); }
+}

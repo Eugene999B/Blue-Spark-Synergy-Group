@@ -6,7 +6,7 @@ const services:Record<string,Portal>={"blue-spark-staff":"staff","blue-spark-cus
 const hosts=Object.fromEntries(Object.entries(origins).map(([k,v])=>[new URL(v).hostname,k])) as Record<string,Portal>;
 function locked(response:NextResponse){response.headers.set("Cache-Control","no-store");response.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");return response;}
 const publicApi=new Set(["/api/quote","/api/schedule","/api/penalty","/api/servicing"]);
-const legacyStaff=["/staff/demo","/workspace","/operations","/exports","/settings","/policies","/quote","/setup","/staff/activate"];
+const legacyStaff=["/staff/demo","/workspace","/operations","/exports","/policies","/quote","/setup","/staff/activate"];
 export function middleware(req:NextRequest){
  const path=req.nextUrl.pathname;
  const host=(req.headers.get("host")||"").toLowerCase().split(":")[0];
@@ -16,6 +16,10 @@ export function middleware(req:NextRequest){
  const fixture=!service&&!portal&&["127.0.0.1","localhost"].includes(host)&&process.env.BLUE_SPARK_FIXTURE_TESTS==="true";
  if(fixture)return NextResponse.next();
  const target:Portal=path.startsWith("/customer/")||path==="/customer"?"customer":path==="/"?"company":"staff";
+ if(path.startsWith("/api/control")){
+  if(portal&&portal!=="staff")return locked(new NextResponse("Not found",{status:404}));
+  return locked(NextResponse.next());
+ }
  if(publicApi.has(path))return locked(NextResponse.next());
  if(path.startsWith("/api/")&&path!=="/api/staff/registration")return locked(new NextResponse("Not found",{status:404}));
  const local= !portal;

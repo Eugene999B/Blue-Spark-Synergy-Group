@@ -10,6 +10,7 @@ build/
 !.env.example
 *.log
 *.tsbuildinfo
+.data/
 .DS_Store
 .idea/
 *.iml
