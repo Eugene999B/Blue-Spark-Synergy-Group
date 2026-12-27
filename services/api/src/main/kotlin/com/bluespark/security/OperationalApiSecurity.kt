@@ -57,6 +57,7 @@ class OperationalApiSecurity(private val env: Environment,private val jdbc:JdbcT
             .sessionManagement{it.sessionCreationPolicy(SessionCreationPolicy.STATELESS)}
             .authorizeHttpRequests{auth->
                 auth.requestMatchers(HttpMethod.GET,"/api/health").permitAll()
+                if(env.getProperty("blue-spark.operations.phone-identity-enabled",Boolean::class.java,false) && env.getProperty("blue-spark.safety.sms-enabled",Boolean::class.java,false)) auth.requestMatchers(HttpMethod.POST,"/api/internal/identity/sms").permitAll()
                 auth.requestMatchers(HttpMethod.POST,"/api/quotes","/api/schedules","/api/penalty-preview").permitAll()
                 auth.requestMatchers("/api/staff/**").authenticated()
                 auth.anyRequest().denyAll()

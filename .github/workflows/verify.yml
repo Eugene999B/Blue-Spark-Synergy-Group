@@ -86,3 +86,7 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -f database/staging/003_phone_identity.sql
           psql -v ON_ERROR_STOP=1 -f database/staging/verify_phone_identity.sql
+      - name: Verify SMS reservation replay and throttling
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/staging/004_identity_sms.sql
+          psql -v ON_ERROR_STOP=1 -f database/staging/verify_identity_sms.sql
