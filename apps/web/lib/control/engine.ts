@@ -48,7 +48,7 @@ export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approve
 export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean }
 export interface Application {
   id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
-  purpose: string; guarantors: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
+  purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
 }
 export interface ControlState {
@@ -403,7 +403,7 @@ export function createCustomer(state: ControlState, actorId: string, input: { na
   audit(state, actorId, "customer.create", branch.code);
   return customer;
 }
-export function saveApplication(state: ControlState, actorId: string, input: { customerId: string; productId: string; principalPesewas: number; termMonths: number; purpose: string; guarantors: number }): Application {
+export function saveApplication(state: ControlState, actorId: string, input: { customerId: string; productId: string; principalPesewas: number; termMonths: number; purpose: string; guarantors: number; monthlyIncomePesewas: number }): Application {
   const actor = requirePermission(state, actorId, "lending.originate");
   const customer = state.customers.find(item => item.id === input.customerId && item.active);
   if (!customer) throw new Error("Choose an active customer.");
@@ -413,13 +413,13 @@ export function saveApplication(state: ControlState, actorId: string, input: { c
   const purpose = input.purpose.trim().replace(/\s+/g, " ");
   if (purpose.length < 3 || purpose.length > 140) throw new Error("Enter the purpose of the loan.");
   if (!Number.isInteger(input.guarantors) || input.guarantors < product.minGuarantors || input.guarantors > 5) throw new Error("This product needs at least " + product.minGuarantors + " guarantor(s).");
-  const price = priceProduct(product, input.principalPesewas, input.termMonths, 0);
-  const blocking = price.reasons.filter(reason => !reason.includes("affordability"));
-  if (blocking.length || price.netBeforeOldLoanPesewas < 0) throw new Error(blocking[0] || "Fees and collateral exceed the principal.");
+  if (!Number.isInteger(input.monthlyIncomePesewas) || input.monthlyIncomePesewas <= 0 || input.monthlyIncomePesewas > 100_000_000) throw new Error("Enter the customer's monthly income.");
+  const price = priceProduct(product, input.principalPesewas, input.termMonths, input.monthlyIncomePesewas);
+  if (!price.eligible) throw new Error(price.reasons[0] || "This application does not fit the product.");
   if (input.principalPesewas < product.minPrincipalPesewas || input.principalPesewas > product.maxPrincipalPesewas) throw new Error("Principal is outside the approved product.");
   const application: Application = {
     id: crypto.randomUUID(), customerId: customer.id, productId: product.id, branchId: customer.branchId,
-    principalPesewas: input.principalPesewas, termMonths: input.termMonths, purpose, guarantors: input.guarantors,
+    principalPesewas: input.principalPesewas, termMonths: input.termMonths, purpose, guarantors: input.guarantors, monthlyIncomePesewas: input.monthlyIncomePesewas,
     status: "draft", originatedBy: actorId, reviewedBy: null, decidedBy: null,
     feePesewas: price.processingFeePesewas, interestPesewas: price.interestPesewas, repaymentPesewas: price.repaymentPesewas
   };

@@ -37,7 +37,7 @@ setStaffStatus(state, admin.id, second.id, "suspended");
 assert.equal(second.status, "suspended");
 assert.throws(() => setStaffStatus(state, admin.id, admin.id, "suspended"), /own account/);
 const customer = createCustomer(state, officer.id, { name: "Akua Mensah", phone: "0244000091", branchId: branch.id });
-const application = saveApplication(state, officer.id, { customerId: customer.id, productId: draft.id, principalPesewas: 100_000, termMonths: 3, purpose: "Stock", guarantors: 1 });
+const application = saveApplication(state, officer.id, { customerId: customer.id, productId: draft.id, principalPesewas: 100_000, termMonths: 3, purpose: "Stock", guarantors: 1, monthlyIncomePesewas: 250_000 });
 submitApplication(state, officer.id, application.id);
 assert.throws(() => reviewApplication(state, officer.id, application.id, true), /permission|own application/);
 const manager = createStaff(state, admin.id, { name: "Kojo Asare", phone: "0504000092", roleId: "manager", branchId: branch.id, password }, "hash-manager");

@@ -3,11 +3,12 @@ import { cookies } from "next/headers";
 
 const COOKIE = "__Host-bs-control";
 function key(): Buffer {
-  const raw = process.env.BLUE_SPARK_CONTROL_KEY || process.env.BLUE_SPARK_SESSION_KEY || "";
+  const raw = process.env.BLUE_SPARK_CONTROL_KEY || (!process.env.RAILWAY_SERVICE_NAME ? process.env.BLUE_SPARK_SESSION_KEY || "" : "");
   if (raw) {
     const buffer = Buffer.from(raw, "base64");
     if (buffer.length === 32) return buffer;
   }
+  if (process.env.RAILWAY_SERVICE_NAME) throw new Error("BLUE_SPARK_CONTROL_KEY must be 32 bytes of base64 on the staff service.");
   const globalKey = globalThis as typeof globalThis & { __blueSparkControlKey?: Buffer };
   if (!globalKey.__blueSparkControlKey) globalKey.__blueSparkControlKey = randomBytes(32);
   return globalKey.__blueSparkControlKey;

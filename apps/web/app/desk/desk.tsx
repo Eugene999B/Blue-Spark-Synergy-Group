@@ -36,8 +36,8 @@ export default function Desk({module}:{module:string}){
       {module==="customers"?state.customers.map(item=><tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.phone}</td><td>{item.active?"Active":"Inactive"}</td><td></td></tr>)
       :state.applications.map(item=><tr key={item.id}><td><strong>{customerName(item.customerId)}</strong><small>{item.purpose}</small></td><td>{money(item.principalPesewas)} · {item.termMonths} months · fee {money(item.feePesewas)}</td><td>{item.status}</td><td>
         {item.status==="draft"&&can("lending.originate")&&<button className="st-primary" type="button" onClick={()=>run(()=>call("applications/submit",{id:item.id}),reload,setNotice,setError,"Application submitted.")}>Submit</button>}
-        {item.status==="submitted"&&can("lending.branch_review")&&<button className="st-primary" type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:true}),reload,setNotice,setError,"Branch decision recorded.")}>Review</button>}
-        {item.status==="recommended"&&can("lending.head_office")&&<button className="st-primary" type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:true}),reload,setNotice,setError,"Head Office decision recorded. Release stays off.")}>Decide</button>}
+        {item.status==="submitted"&&can("lending.branch_review")&&<><button className="st-primary" type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:true}),reload,setNotice,setError,"Branch decision recorded.")}>Approve or recommend</button><button type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:false}),reload,setNotice,setError,"Application declined.")}>Decline</button></>}
+        {item.status==="recommended"&&can("lending.head_office")&&<><button className="st-primary" type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:true}),reload,setNotice,setError,"Head Office approved it. Release stays off.")}>Approve</button><button type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:false}),reload,setNotice,setError,"Head Office declined it.")}>Decline</button></>}
       </td></tr>)}
       {((module==="customers"&&!state.customers.length)||(module!=="customers"&&!state.applications.length))&&<tr><td colSpan={4}>No records yet.</td></tr>}
     </tbody></table></div>
@@ -55,13 +55,14 @@ function CustomerForm({state,onDone,onError}:{state:State;onDone:(m:string)=>Pro
 }
 function ApplicationForm({state,onDone,onError}:{state:State;onDone:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const products=state.products.filter(item=>item.status==="approved");
-  const [form,setForm]=useState({customerId:state.customers[0]?.id||"",productId:products[0]?.id||"",principal:"1000",term:"3",purpose:"",guarantors:"1"});
-  return <form className="st-fields" onSubmit={async event=>{event.preventDefault();try{await call("applications",{customerId:form.customerId,productId:form.productId,principalPesewas:Math.round(Number(form.principal)*100),termMonths:Number(form.term),purpose:form.purpose,guarantors:Number(form.guarantors)});await onDone("Draft application saved.");}catch(e){onError(e instanceof Error?e.message:"Could not save the application");}}}>
+  const [form,setForm]=useState({customerId:state.customers[0]?.id||"",productId:products[0]?.id||"",principal:"1000",term:"3",purpose:"",guarantors:"1",income:"2500"});
+  return <form className="st-fields" onSubmit={async event=>{event.preventDefault();try{await call("applications",{customerId:form.customerId,productId:form.productId,principalPesewas:Math.round(Number(form.principal)*100),termMonths:Number(form.term),purpose:form.purpose,guarantors:Number(form.guarantors),monthlyIncomePesewas:Math.round(Number(form.income)*100)});await onDone("Draft application saved.");}catch(e){onError(e instanceof Error?e.message:"Could not save the application");}}}>
     <label><span>Customer</span><select value={form.customerId} onChange={e=>setForm({...form,customerId:e.target.value})}>{state.customers.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
     <label><span>Approved product</span><select value={form.productId} onChange={e=>setForm({...form,productId:e.target.value})}>{products.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
     <label><span>Principal GHS</span><input value={form.principal} onChange={e=>setForm({...form,principal:e.target.value})} inputMode="decimal"/></label>
     <label><span>Months</span><input value={form.term} onChange={e=>setForm({...form,term:e.target.value})} inputMode="numeric"/></label>
     <label><span>Guarantors</span><input value={form.guarantors} onChange={e=>setForm({...form,guarantors:e.target.value})} inputMode="numeric"/></label>
+    <label><span>Monthly income GHS</span><input value={form.income} onChange={e=>setForm({...form,income:e.target.value})} inputMode="decimal"/></label>
     <label><span>Purpose</span><input value={form.purpose} onChange={e=>setForm({...form,purpose:e.target.value})}/></label>
     <button className="st-primary" type="submit">Save application</button>
   </form>;
