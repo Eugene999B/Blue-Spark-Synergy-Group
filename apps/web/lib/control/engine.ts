@@ -1,3 +1,4 @@
+import type {LedgerAccount,SmsPolicy} from "./reporting";
 /**
  * Institution control plane. Configures products, fees, penalties and roles.
  * It does not disburse, collect or send SMS.
@@ -57,7 +58,7 @@ export interface AuditEvent { at: string; actorId: string; action: string; detai
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined" | "cancelled";
 export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean }
 export interface Application {
-  id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
+  createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
   price?: PriceResult; policy?: Product; businessPolicyVersion?:number; identityReviewedBy?:string; cancelledBy?:string; cancelledAt?:string; decisionReason?: string; externalDebtPesewas?:number; incomeEvidenceRef?:string;
@@ -68,7 +69,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[];
+  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy;
 }
 export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
 export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
@@ -543,7 +544,7 @@ export function saveApplication(state:ControlState,actorId:string,input:Applicat
   const incomeEvidence=String(input.incomeEvidenceRef||"").trim().slice(0,100);
   const price=priceProduct(product,input.principalPesewas,input.termMonths,input.monthlyIncomePesewas,canonical,external+existingCommitment(state,customer.id,previous?.id));
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
-  const app:Application={id:previous?.id||crypto.randomUUID(),customerId:customer.id,productId:product.id,branchId:customer.branchId,principalPesewas:input.principalPesewas,termMonths:input.termMonths,purpose,guarantors:evidence.length,guarantorEvidence:evidence,monthlyIncomePesewas:input.monthlyIncomePesewas,externalDebtPesewas:external,incomeEvidenceRef:incomeEvidence,status:"draft",originatedBy:actorId,reviewedBy:null,decidedBy:null,feePesewas:price.processingFeePesewas,interestPesewas:price.interestPesewas,repaymentPesewas:price.repaymentPesewas,price,policy:structuredClone(product),businessPolicyVersion:businessPolicy.version,decisionReason:previous?.decisionReason};
+  const app:Application={createdAt:previous?.createdAt||(!previous?new Date().toISOString():undefined),updatedAt:new Date().toISOString(),id:previous?.id||crypto.randomUUID(),customerId:customer.id,productId:product.id,branchId:customer.branchId,principalPesewas:input.principalPesewas,termMonths:input.termMonths,purpose,guarantors:evidence.length,guarantorEvidence:evidence,monthlyIncomePesewas:input.monthlyIncomePesewas,externalDebtPesewas:external,incomeEvidenceRef:incomeEvidence,status:"draft",originatedBy:actorId,reviewedBy:null,decidedBy:null,feePesewas:price.processingFeePesewas,interestPesewas:price.interestPesewas,repaymentPesewas:price.repaymentPesewas,price,policy:structuredClone(product),businessPolicyVersion:businessPolicy.version,decisionReason:previous?.decisionReason};
   if(previous)Object.assign(previous,app);else state.applications.push(app);
   audit(state,actorId,"application.draft",product.code);return previous||app;
 }
@@ -557,7 +558,7 @@ export function submitApplication(state:ControlState,actorId:string,applicationI
   if(app.guarantorEvidence.length<product.minGuarantors||app.guarantorEvidence.length>businessPolicy.maxGuarantors)throw new Error("Guarantor count is outside the current institution policy.");
   const price=priceProduct(product,app.principalPesewas,app.termMonths,app.monthlyIncomePesewas,canonical,app.externalDebtPesewas+existingCommitment(state,app.customerId,app.id));
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
-  app.price=price;app.businessPolicyVersion=businessPolicy.version;app.identityReviewedBy=customer.identityReviewedBy;app.policy=structuredClone(product);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;
+  app.updatedAt=new Date().toISOString();app.price=price;app.businessPolicyVersion=businessPolicy.version;app.identityReviewedBy=customer.identityReviewedBy;app.policy=structuredClone(product);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;
   audit(state,actorId,"application.submit",product.code);
 }
 function decisionNote(reason:string){const note=reason.trim();if(note.length<5||note.length>240)throw new Error("Provide a reason (5–240 characters).");return note;}
@@ -565,7 +566,7 @@ export function reviewApplication(state:ControlState,actorId:string,applicationI
   const actor=requirePermission(state,actorId,"lending.branch_review");
   if(actor.roleId==="super"||permissionsOf(state,actor).includes("lending.originate"))throw new Error("Use an independent branch approver account.");
   const app=state.applications.find(a=>a.id===applicationId&&a.status==="submitted");if(!app)throw new Error("Application is not waiting for branch review.");if(app.originatedBy===actor.id)throw new Error("You cannot review your own application.");branchOk(state,actor,app.branchId,false);
-  if(!recommend){app.decisionReason=decisionNote(reason);app.status=returnToOfficer?"draft":"declined";app.reviewedBy=actor.id;audit(state,actorId,returnToOfficer?"application.return":"application.decline","Branch decision");return;}
+  app.updatedAt=new Date().toISOString();if(!recommend){app.decisionReason=decisionNote(reason);app.status=returnToOfficer?"draft":"declined";app.reviewedBy=actor.id;audit(state,actorId,returnToOfficer?"application.return":"application.decline","Branch decision");return;}
   if(!app.policy||!app.price||!app.identityReviewedBy)throw new Error("Return the legacy file for repricing.");
   app.reviewedBy=actor.id;app.decisionReason=undefined;
   if(app.principalPesewas<=app.policy.branchApprovalLimitPesewas&&app.identityReviewedBy!==actor.id){app.status="approved";app.decidedBy=actor.id;audit(state,actorId,"application.approve","Approved, not released");}else{app.status="recommended";audit(state,actorId,"application.recommend",app.identityReviewedBy===actor.id?"Independent Head Office approval required":"Above branch limit");}
@@ -576,7 +577,7 @@ export function decideApplication(state:ControlState,actorId:string,applicationI
   if(actor.roleId==="super"||app.originatedBy===actor.id||app.reviewedBy===actor.id||actor.branchId)throw new Error("Head Office must be an independent officer.");
   if(approve&&(!app.policy||!app.price||!app.identityReviewedBy||app.identityReviewedBy===actor.id))throw new Error("Independent evidence reviewer cannot approve; return legacy files for repricing.");
   if(!approve)app.decisionReason=decisionNote(reason);else app.decisionReason=undefined;
-  app.status=approve?"approved":returnToOfficer?"draft":"declined";app.decidedBy=actor.id;audit(state,actorId,approve?"application.approve":returnToOfficer?"application.return":"application.decline","Head Office decision; release disabled.");
+  app.updatedAt=new Date().toISOString();app.status=approve?"approved":returnToOfficer?"draft":"declined";app.decidedBy=actor.id;audit(state,actorId,approve?"application.approve":returnToOfficer?"application.return":"application.decline","Head Office decision; release disabled.");
 }
 export function cancelApplication(state:ControlState,actorId:string,id:string,reason:string):void {
   const actor=actorOf(state,actorId),permissions=permissionsOf(state,actor);
@@ -585,7 +586,7 @@ export function cancelApplication(state:ControlState,actorId:string,id:string,re
   if(!app)throw new Error("Only an approved, unreleased file may be cancelled.");
   branchOk(state,actor,app.branchId,false);
   if([app.originatedBy,app.decidedBy].includes(actor.id))throw new Error("A different approver must cancel this file.");
-  app.decisionReason=decisionNote(reason);app.cancelledBy=actor.id;app.cancelledAt=new Date().toISOString();app.status="cancelled";
+  app.decisionReason=decisionNote(reason);app.cancelledBy=actor.id;app.cancelledAt=new Date().toISOString();app.updatedAt=app.cancelledAt;app.status="cancelled";
   audit(state,actorId,"application.cancel","Cancelled before release");
 }
 export function setupAllowedForEnvironment(env:Record<string,string|undefined>):boolean {
@@ -742,4 +743,18 @@ export function blankProduct(code = "", policy?:BusinessLimits): Product {
     allowTopUp: false, allowRefinance: false, maxInstallmentToIncomeBps: policy?.maxInstallmentToIncomeBps??0, minGuarantors: policy?.minGuarantors??0,
     branchApprovalLimitPesewas: policy?.maxBranchApprovalPesewas??0, proposedBy: null, approvedBy: null
   };
+}
+
+
+export function recordExport(state:ControlState,actorId:string,kind:string){actorOf(state,actorId);audit(state,actorId,"report.export",kind);}
+export function configureSms(state:ControlState,actorId:string,approved:boolean){
+ const actor=requirePermission(state,actorId,"security.write");if(actor.roleId!=="super")throw new Error("Only a Super Administrator can confirm sender approval.");
+ state.smsPolicy={senderApproved:approved};audit(state,actorId,"sms.policy",approved?"Sender approval confirmed by administrator":"Sender approval suspended");
+}
+export function addLedgerAccount(state:ControlState,actorId:string,input:{code:string;name:string;type:string}){
+ const actor=requirePermission(state,actorId,"finance.reconcile");if(!permissionsOf(state,actor).includes("scope.all")||actor.branchId!==null)throw new Error("Institution accounting administrator required.");
+ const code=input.code.trim().toUpperCase(),name=input.name.trim();
+ if(!/^[A-Z0-9][A-Z0-9-]{1,15}$/.test(code)||name.length<2||name.length>80||!["ASSET","LIABILITY","EQUITY","INCOME","EXPENSE"].includes(input.type))throw new Error("Enter a valid account code, name and type.");
+ state.ledgerAccounts??=[];if(state.ledgerAccounts.some(a=>a.code===code))throw new Error("Account code already exists.");
+ state.ledgerAccounts.push({id:crypto.randomUUID(),code,name,type:input.type as LedgerAccount["type"],active:true});audit(state,actorId,"accounting.account",code+" created");
 }

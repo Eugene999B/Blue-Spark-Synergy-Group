@@ -23,6 +23,14 @@ assert.equal((await request("/api/control/staff",{name:"Unwanted"},cookie)).stat
 assert.equal((await request("/api/control/staff/invite",{name:"Unwanted"},cookie)).status,503);
 assert.equal((await request("/api/control/staff/recovery/start",{phone:actor.phone})).status,503);
 assert.equal((await request("/api/control/customers",{name:"CI Only",phone:"0244000015",branchId:"missing"},cookie)).status,403);
+assert.equal(signedIn.report.count,0);
+assert.equal(signedIn.smsSenderApproved,false);
+assert.notEqual((await request("/api/control/exports",{kind:"portfolio"})).status,200);
+const exported=await request("/api/control/exports",{kind:"portfolio"},cookie);
+assert.equal(exported.status,200);assert.ok(exported.headers.get("content-type").includes("text/csv"));assert.ok((await exported.text()).includes("Approved, not released"));
+assert.equal((await request("/api/control/accounting/accounts",{code:"1000",name:"Cash",type:"ASSET"},cookie)).status,200);
+assert.equal((await readState(cookie)).ledgerAccounts.length,1);
+assert.notEqual((await request("/api/control/documents",{kind:"schedule",id:"missing"},cookie)).status,200);
 assert.equal((await request("/api/control/logout",{},cookie)).status,200);
 assert.equal((await readState(cookie)).viewer,null);
 const login=await request("/api/control/login",{phone:actor.phone,password:actor.password});
@@ -30,3 +38,4 @@ assert.equal(login.status,200);
 assert.equal((await readState(login.headers.get("set-cookie").split(";")[0])).viewer.roleId,"super");
 assert.equal((await readState()).viewer,null);
 console.log("PASS portal routes, protected records, restricted first admin, one-time setup, logout revocation, blocked customer onboarding and public exports");
+

@@ -1,3 +1,6 @@
+import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
+import {applicationDocument} from "../../../../lib/control/documents";
+import {configureSms,addLedgerAccount,recordExport} from "../../../../lib/control/engine";
 import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
@@ -77,7 +80,8 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
       const viewer = { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
-      return json({ ready, viewer, ...publicState(state, staff), smsEnabled: staffSmsConfigured() });
+      const p=permissionsOf(state,staff);
+      return json({ ready, viewer, ...publicState(state, staff), report:reportFor(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
     });
   } catch (error) { return fail(error); }
 }
@@ -129,6 +133,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       const invite=await locked(async state=>{
         const staff=await actor(state);
         if(staff.roleId!=="super")throw new Error("Only a Super Administrator can invite staff.");
+        if(!state.smsPolicy?.senderApproved)throw new Error("Confirm sender approval in the SMS centre first.");
         limit("invite:"+staff.id);
         if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
         return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null},tokenHash,Date.now());
@@ -158,13 +163,14 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     if(name==="staff/recovery/start"){
       if(!staffSmsConfigured())return json({error:"SMS recovery is unavailable. Contact Blue Spark management."},503);
+      if(!await readControl(state=>state.smsPolicy?.senderApproved===true))return json({error:"SMS recovery is unavailable until sender approval is confirmed."},503);
       const source=clientSource(request);
       limit("recovery:"+source);
       let phone:string;try{phone=normalizePhone(String(body.phone||""));}catch{return json({ok:true});}
       limit("recovery-phone:"+phone);
       const token=randomBytes(32).toString("hex");
       const hash=createHash("sha256").update(token).digest("hex");
-      const recovery=await locked(state=>reserveStaffRecovery(state,phone,hash,Date.now()));
+      const recovery=await locked(state=>state.smsPolicy?.senderApproved?reserveStaffRecovery(state,phone,hash,Date.now()):null);
       if(recovery){
         const sent=await sendStaffLink(phone,token,"recovery");
         await locked(state=>finishStaffRecovery(state,recovery.id,sent,Date.now()));
@@ -247,6 +253,24 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     return await locked(async state => {
       const staff = await actor(state);
       if ((name === "customers" || name.startsWith("customers/") || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
+      if(name==="sms/policy"){
+        if(staff.roleId!=="super")throw new Error("Super Administrator required.");
+        if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
+        if(body.senderApproved===true&&!staffSmsConfigured())throw new Error("SMS credentials are not configured.");
+        configureSms(state,staff.id,body.senderApproved===true);return json({ok:true});
+      }
+      if(name==="accounting/accounts"){addLedgerAccount(state,staff.id,{code:String(body.code||""),name:String(body.name||""),type:String(body.type||"")});return json({ok:true});}
+      if(name==="exports"){
+        const kind=String(body.kind||""),p=permissionsOf(state,staff);
+        if(!canExport(kind,p,staff.roleId))return json({error:"Report access denied."},403);
+        const output=csv(exportRows(state,staff,p,kind));recordExport(state,staff.id,kind);
+        return new Response(output,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="blue-spark-'+kind+'.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+      }
+      if(name==="documents"){
+        const kind=String(body.kind||""),id=String(body.id||"");
+        const output=await applicationDocument(state,staff,permissionsOf(state,staff),id,kind);recordExport(state,staff.id,"Document: "+kind+" "+id);
+        return new Response(new Uint8Array(output).buffer,{headers:{"Content-Type":"application/pdf","Content-Disposition":'attachment; filename="blue-spark-'+kind+'.pdf"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+      }
       if (name === "organization") { saveOrganization(state, staff.id, { legalName: String(body.legalName || ""), city: String(body.city || ""), address: String(body.address || ""), phone: String(body.phone || ""), registrationNumber: String(body.registrationNumber || ""), publicEmail:String(body.publicEmail||""), publishContact:body.publishContact===true }); return json({ ok: true }); }
       if (name === "security") { saveSecurity(state, staff.id, body as unknown as SecurityPolicy); return json({ ok: true }); }
       if (name === "branches") { const branch = createBranch(state, staff.id, { code: String(body.code || ""), name: String(body.name || "") }); return json({ ok: true, id: branch.id }); }
@@ -270,3 +294,4 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     });
   } catch (error) { return fail(error); }
 }
+

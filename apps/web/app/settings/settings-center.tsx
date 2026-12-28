@@ -2,6 +2,10 @@
 import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
+import {WorkspaceShell,SettingsLinks} from "../../components/workspace-shell";
+import {Portfolio,Accounting,SmsCentre,ExportCentre,Documents,type Report,type SmsRow} from "./management";
+import type {LedgerAccount} from "../../lib/control/reporting";
+import type {Application} from "../../lib/control/engine";
 import {PERMISSIONS,blankProduct,productMatchesPolicy,type Permission,type PriceResult,type Product,type BusinessPolicy,type BusinessLimits} from "../../lib/control/engine";
 
 type Role={id:string;name:string;system:boolean;description:string;permissions:Permission[]};
@@ -10,14 +14,21 @@ type StaffRow={id:string;name:string;phone:string;roleId:string;branchId:string|
 type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustChangePassword:boolean};
 type InviteRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;issuedAt:number;expiresAt:number;status:string};
 type State={
+  report?:Report|null;ledgerAccounts?:LedgerAccount[];smsConfigured?:boolean;smsSenderApproved?:boolean;smsLog?:SmsRow[];applications?:Application[];
   ready:boolean; setupAvailable?:boolean; adminRecoveryAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
   organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
+  {key:"settings",title:"Settings",icon:Settings2},
+  {key:"finance",title:"Portfolio reports",icon:LayoutDashboard},
+  {key:"accounting",title:"Accounting",icon:Wallet},
+  {key:"sms",title:"SMS centre",icon:Send},
+  {key:"exports",title:"Exports",icon:FileText},
+  {key:"documents",title:"Loan documents",icon:FileText},
   {key:"overview",title:"Overview",icon:Settings2},
   {key:"organization",title:"Company",icon:Building2,need:"organization.write"},
   {key:"branches",title:"Branches",icon:Building2,need:"branches.write"},
@@ -37,7 +48,7 @@ async function call(path:string,body?:unknown){
 }
 export default function SettingsCenter({initialTab}:{initialTab:string}){
   const [state,setState]=useState<State|null>(null);
-  const [tab,setTab]=useState<Tab>(tabs.some(item=>item.key===initialTab)?initialTab as Tab:"overview");
+  const [tab]=useState<Tab>(tabs.some(item=>item.key===initialTab)?initialTab as Tab:"overview");
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   async function reload(){const next=await call("state");setState(next);return next as State;}
@@ -47,20 +58,24 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading settings…"}</p></main>;
   if(!state.viewer)return !state.ready&&state.setupAvailable?<SetupGate onDone={reload}/>:<Gate onDone={reload} adminRecoveryAvailable={state.adminRecoveryAvailable===true}/>;
   if(state.viewer.mustChangePassword)return <PasswordGate onDone={reload}/>;
-  return <main className="bs-workspace">
-    <aside className="bs-side">
-      <a className="bs-side-brand" href="/settings"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><span>Blue Spark<small>STAFF WORKSPACE</small></span></a>
-      <nav aria-label="Staff workspace"><button className="bs-nav-main" onClick={()=>setTab("overview")}><LayoutDashboard size={19}/> Overview</button><a href="/operations"><FileText size={19}/> Applications</a><a href="/workspace/customers"><Users size={19}/> Customers</a><a href="/workspace/approvals"><ClipboardCheck size={19}/> Approvals</a>
-      <span className="bs-nav-label">INSTITUTION</span>{visible.filter(t=>t.key!=="overview").map(({key,title,icon:Icon})=><button key={key} className={key===tab?"bs-nav-current":""} aria-current={key===tab?"page":undefined} onClick={()=>{setTab(key);setError("");setNotice("");}}><Icon size={18}/>{title}</button>)}</nav>
-      <button className="bs-signout" type="button" onClick={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}><LogOut size={18}/> Sign out</button>
-    </aside>
-    <div className="bs-work-main">
-    <header className="bs-top"><div><h1>{tabs.find(t=>t.key===tab)?.title||"Overview"}</h1></div><div className="bs-account"><span className="bs-avatar">{state.viewer.name.split(" ").slice(0,2).map(n=>n[0]).join("")}</span><div>{state.viewer.name}<small>{state.roles.find(r=>r.id===state.viewer?.roleId)?.name||"Staff"}</small></div></div></header>
-    <div className="bs-content">
+  const title=tabs.find(t=>t.key===tab)?.title||"Overview";
+  const finance=can("finance.read")||can("reports.all")||can("reports.branch");
+  const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
+  const allowed=tab==="finance"?finance:tab==="accounting"?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
+  return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
+    {["organization","branches","business-policy","products","security"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
+    {!allowed&&<div className="bs-empty">You do not have access to this workspace. <a href="/settings">Return to overview</a></div>}
     {error&&<p className="calc-error" role="alert">{error}</p>}
     {notice&&<div className="st-feedback" role="status"><Check size={16}/>{notice}</div>}
     <section className={tab==="overview"?"bs-overview":"st-work bs-work-card"}>
-        {tab==="overview"&&<Overview state={state} navigate={setTab}/>}
+        {tab==="overview"&&<Overview state={state} navigate={navigate}/>}
+        {tab==="settings"&&<SettingsLinks permissions={state.viewer.permissions}/>}
+        {tab==="finance"&&finance&&<Portfolio report={state.report}/>}
+        {tab==="accounting"&&can("finance.read")&&<Accounting accounts={state.ledgerAccounts||[]} canManage={can("finance.reconcile")&&can("scope.all")} onSave={async value=>{await call("accounting/accounts",value);await reload();setNotice("Account created.");}}/>}
+        {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
+        {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer}/>}
+        {tab==="documents"&&loan&&<Documents apps={state.applications||[]}/>}
         {tab==="organization"&&can("organization.write")&&<OrganizationForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="branches"&&can("branches.write")&&<BranchForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="business-policy"&&(can("organization.write")||can("products.approve")&&can("scope.all"))&&<BusinessPolicyForm state={state} canPropose={can("organization.write")&&can("scope.all")} canApprove={can("products.approve")&&can("scope.all")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
@@ -68,10 +83,9 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="roles"&&can("roles.write")&&<RoleForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="staff"&&can("staff.grant_admin")&&<StaffForm state={state} canGrantAdmin={can("staff.grant_admin")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="security"&&can("security.write")&&<SecurityForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
-        {tab==="audit"&&<AuditList state={state}/>}
+        {tab==="audit"&&can("audit.read")&&can("scope.all")&&<AuditList state={state}/>}
       </section>
-    </div></div>
-  </main>;
+  </WorkspaceShell>;
 }
 function SetupGate({onDone}:{onDone:()=>Promise<unknown>}){
  const [form,setForm]=useState({name:"",phone:"",setupToken:"",password:"",confirm:""}),[busy,setBusy]=useState(false),[error,setError]=useState("");
@@ -105,8 +119,12 @@ function Overview({state,navigate}:{state:State;navigate:(tab:Tab)=>void}){
  const isAdmin=state.viewer?.roleId==="super";
  return <><div className="bs-hero"><div><span className="bs-hero-kicker">INSTITUTION WORKSPACE</span><h2>Welcome, {state.viewer?.name.split(" ")[0]}</h2><p>{state.organization.legalName}</p></div><img src="/logo-official.svg" alt=""/></div>
   <div className="bs-stat-grid">{[{label:"Active branches",value:state.branches.filter(b=>b.active).length,Icon:Building2},{label:"Approved products",value:approved,Icon:Wallet},...(isAdmin?[{label:"Active staff",value:active,Icon:Users},{label:"Pending invitations",value:pending,Icon:MailCheck}]:[])].map(({label,value,Icon})=><article className="bs-stat" key={label}><span><Icon size={21}/></span><p>{label}</p><strong>{value}</strong></article>)}</div>
-  <section className="bs-overview-grid"><article className="st-work bs-work-card"><h2>Quick actions</h2><div className="bs-action-list">{isAdmin&&<><button onClick={()=>navigate("staff")}><Users size={21}/><span>Invite staff</span><ChevronRight size={18}/></button><button onClick={()=>navigate("branches")}><Building2 size={21}/><span>Manage branches</span><ChevronRight size={18}/></button><button onClick={()=>navigate("products")}><Wallet size={21}/><span>Loan products</span><ChevronRight size={18}/></button></>}<a href="/operations"><FileText size={21}/><span>Applications register</span><ChevronRight size={18}/></a></div></article>
-  <article className="st-work bs-work-card"><h2>Service status</h2><div className="bs-status-row"><span>Staff SMS</span><b className={state.smsEnabled?"bs-status active":"bs-status"}>{state.smsEnabled?"Configured":"Not configured"}</b></div><div className="bs-status-row"><span>Multi-factor authentication</span><b className="bs-status">Not active</b></div><div className="bs-status-row"><span>Financial posting</span><b className="bs-status">Disabled</b></div><div className="bs-status-row"><span>Staff password sign-in</span><b className="bs-status active">Active</b></div></article></section>
+  {isAdmin&&<article className="st-work bs-work-card"><h2>Institution readiness</h2><div className="bs-action-list">
+ {([{ready:state.branches.some(b=>b.active),label:"Active branch",tab:"branches"},{ready:state.businessPolicies.some(p=>p.status==="approved"),label:"Approved business policy",tab:"business-policy"},{ready:approved>0,label:"Approved loan product",tab:"products"},{ready:active>1,label:"Independent staff accounts",tab:"staff"},{ready:state.smsEnabled,label:"Approved SMS sender",tab:"sms"}] as {ready:boolean;label:string;tab:Tab}[]).map(item=><button key={item.tab} onClick={()=>navigate(item.tab)}><span>{item.label}</span><b className={"bs-status "+(item.ready?"active":"pending")}>{item.ready?"Ready":"Action required"}</b><ChevronRight size={16}/></button>)}
+ </div></article>}
+ <Portfolio report={state.report} compact/>
+ <section className="bs-overview-grid"><article className="st-work bs-work-card"><h2>Quick actions</h2><div className="bs-action-list">{isAdmin&&<><button onClick={()=>navigate("staff")}><Users size={21}/><span>Invite staff</span><ChevronRight size={18}/></button><button onClick={()=>navigate("branches")}><Building2 size={21}/><span>Manage branches</span><ChevronRight size={18}/></button><button onClick={()=>navigate("products")}><Wallet size={21}/><span>Loan products</span><ChevronRight size={18}/></button></>}<a href="/operations"><FileText size={21}/><span>Applications register</span><ChevronRight size={18}/></a></div></article>
+  <article className="st-work bs-work-card"><h2>Service status</h2><div className="bs-status-row"><span>Staff SMS</span><b className={state.smsEnabled?"bs-status active":"bs-status"}>{state.smsEnabled?"Sender confirmed":state.smsConfigured?"Approval pending":"Unavailable"}</b></div><div className="bs-status-row"><span>Multi-factor authentication</span><b className="bs-status">Not active</b></div><div className="bs-status-row"><span>Financial posting</span><b className="bs-status">Disabled</b></div><div className="bs-status-row"><span>Staff password sign-in</span><b className="bs-status active">Active</b></div></article></section>
  </>;
 }
 function OrganizationForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
@@ -161,7 +179,7 @@ function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;
  const set=<K extends keyof Product>(key:K,value:Product[K])=>{setProduct(current=>({...current,[key]:value}));setPreview(null);};
  useEffect(()=>{setPreview(null);},[product,sample]);
  const getPreview=async(p:Product,principal:number,term:number,income:number)=>{setBusy(true);setPreview(null);try{setPreview(await call("products/preview",{product:p,principalPesewas:principal,termMonths:term,incomePesewas:income}));}catch(e){onError(e instanceof Error?e.message:"Pricing unavailable");}finally{setBusy(false);}};
- return <div><h2>Loan products</h2>{!activePolicy&&<p className="st-safe">Set and approve the institution business policy before creating or pricing a product.</p>}{activePolicy&&<p className="bs-help">Institution policy v{activePolicy.version} applies. Enter the product’s own rates and fees within those limits.</p>}{canPropose&&activePolicy&&<form onSubmit={async event=>{event.preventDefault();if(step!==3||!preview)return;try{await call("products",{product});await onSaved("Draft saved. Submit it for independent approval.");setPreview(null);setStep(0);setProduct(blankProduct("",activePolicy));}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
+ return <div><h2>Loan products</h2>{!activePolicy&&<p className="st-safe">Approve the institution business policy first. <a href="/settings?tab=business-policy">Open business policy</a>.</p>}{activePolicy&&<p className="bs-help">Institution policy v{activePolicy.version} applies. Enter the product’s own rates and fees within those limits.</p>}{canPropose&&activePolicy&&<form onSubmit={async event=>{event.preventDefault();if(step!==3||!preview)return;try{await call("products",{product});await onSaved("Draft saved. Submit it for independent approval.");setPreview(null);setStep(0);setProduct(blankProduct("",activePolicy));}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
  <div className="bs-wizard" aria-label="Product setup">{["Price","Approval","Servicing","Preview"].map((label,i)=><button key={label} type="button" aria-current={i===step?"step":undefined} onClick={()=>{setStep(i);setReviewId("");setPreview(null);}}>{label}</button>)}</div>
  {step===0&&<div className="st-fields">
          <label><span>Code</span><input value={product.code} onChange={e=>set("code",e.target.value.toUpperCase())}/></label>
@@ -203,17 +221,21 @@ function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;
  {reviewId===item.id&&preview&&<PriceSummary preview={preview}/>}</article>)}{!state.products.length&&<p className="bs-help">No products yet. Create the first product and request independent approval.</p>}</div></div>;
 }
 function PriceSummary({preview}:{preview:PriceResult}){return <div><div className="st-readiness">{[["Cash customer receives",money(preview.netBeforeOldLoanPesewas)],["Total repayment",money(preview.repaymentPesewas)],["Interest",money(preview.interestPesewas)],["Processing fee",money(preview.processingFeePesewas)],["Collateral held",money(preview.collateralPesewas)],["Total interest and fees",money(preview.totalCostPesewas)],["Maximum instalment",money(preview.instalmentPesewas)],["Illustrative annualised financing cost",preview.effectiveRateBasis&&preview.effectiveAnnualRatePercent!==null?preview.effectiveAnnualRatePercent+"%":"Not available"]].map(([label,value])=><div key={label}><strong>{label}</strong><span>{value}</span></div>)}</div><p className="bs-help">Not a regulated APR. Refundable collateral is excluded from financing cost; return is subject to settlement. {preview.instalments} instalments. {preview.approvalChain.join(" → ")}</p>{!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}</div>;}
+const permissionGroups:{title:string;entries:[Permission,string][]}[]=[
+ {title:"Institution administration",entries:[["organization.write","Manage company and business policy"],["branches.write","Manage branches"],["security.write","Manage security settings"],["roles.write","Create and edit roles"],["staff.write","Manage staff"],["scope.all","Access all branches"]]},
+ {title:"Loan products & decisions",entries:[["products.propose","Propose loan products"],["products.approve","Approve products"],["lending.quote","Calculate loan quotes"],["lending.originate","Originate loan applications"],["lending.branch_review","Review branch applications"],["lending.head_office","Make Head Office decisions"]]},
+ {title:"Customers",entries:[["customers.read","View customers"],["customers.write","Register and update customers"],["customers.support","Provide customer support"]]},
+ {title:"Finance & oversight",entries:[["finance.read","View financial reports"],["finance.reconcile","Configure accounts and reconciliation"],["reports.branch","View branch reports"],["reports.all","View institution reports"],["audit.read","View audit history"]]},
+ {title:"Future posting access (disabled)",entries:[["lending.disburse","Release loans"],["lending.collect","Collect payments"],["lending.reverse","Reverse transactions"],["lending.write_off","Write off loans"]]}
+];
 function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
-  const [name,setName]=useState("");const [description,setDescription]=useState("");
-  const [permissions,setPermissions]=useState<Permission[]>([]);
-  function toggle(permission:Permission){setPermissions(current=>current.includes(permission)?current.filter(item=>item!==permission):[...current,permission]);}
-  return <div><h2>Roles</h2><p className="st-sub">Built-in positions stay fixed. Add a role when the nine standard positions are not enough. You can only grant permissions you already hold, and a custom role cannot appoint administrators.</p>
-    <div className="st-table-wrap"><table><thead><tr><th>Role</th><th>Permissions</th></tr></thead><tbody>{state.roles.map(role=><tr key={role.id}><td><strong>{role.name}</strong><small>{role.system?"Built-in":"Custom"} · {role.description}</small></td><td>{role.permissions.length}</td></tr>)}</tbody></table></div>
-    <form onSubmit={async event=>{event.preventDefault();try{await call("roles",{name,description,permissions});setName("");setDescription("");await onSaved("Role created.");}catch(e){onError(e instanceof Error?e.message:"Could not create role");}}}>
-      <div className="st-fields"><label><span>New role name</span><input value={name} onChange={e=>setName(e.target.value)}/></label><label><span>Description</span><input value={description} onChange={e=>setDescription(e.target.value)}/></label></div>
-      <div className="st-toggle-list">{PERMISSIONS.filter(item=>item!=="staff.grant_admin").map(permission=><label key={permission} className="st-toggle"><span><b>{permission}</b></span><input type="checkbox" checked={permissions.includes(permission)} onChange={()=>toggle(permission)}/></label>)}</div>
-      <button className="st-primary" type="submit"><Plus size={16}/> Create role</button>
-    </form></div>;
+ const [name,setName]=useState(""),[description,setDescription]=useState(""),[permissions,setPermissions]=useState<Permission[]>([]),[editing,setEditing]=useState<string|null>(null),[busy,setBusy]=useState(false),[expanded,setExpanded]=useState(false);
+ const held=state.viewer?.permissions||[];const toggle=(p:Permission)=>setPermissions(x=>x.includes(p)?x.filter(y=>y!==p):[...x,p]);
+ const conflict=permissions.includes("lending.originate")&&(permissions.includes("lending.branch_review")||permissions.includes("lending.head_office"));
+ return <><div className="bs-section-head"><div><h2>Role catalogue</h2><p>Assign a role when inviting a staff member.</p></div><button className="st-primary" onClick={()=>{setExpanded(true);setEditing(null);setName("");setDescription("");setPermissions([]);}}><Plus size={17}/> New role</button></div><div className="bs-role-grid">{state.roles.map(r=><article className="bs-record" key={r.id}><div className="bs-section-head"><h3>{r.name}</h3><span className="bs-status">{r.system?"Built-in":"Custom"}</span></div><p>{r.description}</p><small>{r.permissions.length} permissions</small>{!r.system&&<button type="button" onClick={()=>{setEditing(r.id);setName(r.name);setDescription(r.description);setPermissions(r.permissions);setExpanded(true);}}>Edit permissions</button>}</article>)}</div>
+ {expanded&&<form className="bs-invite-form" onSubmit={async e=>{e.preventDefault();setBusy(true);try{await call(editing?"roles/update":"roles",editing?{id:editing,permissions}:{name,description,permissions});setExpanded(false);await onSaved(editing?"Role updated.":"Role created.");}catch(e){onError(e instanceof Error?e.message:"Save failed.");}finally{setBusy(false);}}}><h3>{editing?"Edit role permissions":"Create a custom role"}</h3>{!editing&&<div className="st-fields"><label>Role name<input required value={name} onChange={e=>setName(e.target.value)}/></label><label>Description<input required value={description} onChange={e=>setDescription(e.target.value)}/></label><label>Start from an existing role<select value="" onChange={e=>setPermissions((state.roles.find(r=>r.id===e.target.value)?.permissions||[]).filter(p=>held.includes(p)&&p!=="staff.grant_admin"))}><option value="">Choose a template (optional)</option>{state.roles.filter(r=>r.id!=="super").map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>}
+ {permissionGroups.map(group=><details className="bs-permission-group" key={group.title} open={group.entries.some(([p])=>permissions.includes(p))||undefined}><summary>{group.title} <small>{group.entries.filter(([p])=>permissions.includes(p)).length} selected</small></summary>{group.entries.filter(([p])=>held.includes(p)).map(([p,label])=><label key={p} className="st-toggle"><span>{label}</span><input type="checkbox" checked={permissions.includes(p)} onChange={()=>toggle(p)}/></label>)}</details>)}
+ {conflict&&<p className="calc-error">Originators cannot also approve loan applications.</p>}<div className="bs-record-actions"><button className="st-primary" disabled={busy||conflict||permissions.length===0}>Save role</button><button type="button" onClick={()=>setExpanded(false)}>Cancel</button></div></form>}</>;
 }
 function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
  const [form,setForm]=useState({name:"",phone:"",roleId:"credit",branchId:"",currentPassword:""});
@@ -224,7 +246,7 @@ function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;on
  const matches=(name:string,phone:string)=>[name,phone].some(v=>v.toLowerCase().includes(search.toLowerCase()));
  const status=(v:string)=><span className={"bs-status "+(v==="active"||v==="accepted"?"active":v==="sent"||v==="sending"?"pending":"")}>{v==="sent"?"Awaiting activation":v==="sending"?"Sending — revoke if stuck":v}</span>;
  async function invite(e:FormEvent){e.preventDefault();setBusy(true);try{await call("staff/invite",{...form,branchId:needsBranch?form.branchId:null});setForm({...form,name:"",phone:"",currentPassword:""});await onSaved("Invitation sent. It expires in four hours.");}catch(e){onError(e instanceof Error?e.message:"Invitation failed");}finally{setBusy(false);}}
- return <div><div className="bs-section-head"><div><h2>Staff and administrators</h2><p>Invite staff to create their own passwords.</p></div><span className={"bs-status "+(state.smsEnabled?"active":"")}>{state.smsEnabled?"SMS configured":"SMS not connected"}</span></div>
+ return <div><div className="bs-section-head"><div><h2>Staff and administrators</h2><p>Invite staff to create their own passwords.</p></div><span className={"bs-status "+(state.smsEnabled?"active":"")}>{state.smsEnabled?"SMS ready":state.smsConfigured?"Sender approval pending":"SMS not connected"}</span></div>
  <form className="bs-invite-form" onSubmit={invite}><h3><Send size={18}/> New invitation</h3><div className="st-fields">
    <label><span>Full name</span><input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
    <label><span>Mobile number</span><input required type="tel" inputMode="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} placeholder="05X XXX XXXX"/></label>
@@ -232,11 +254,11 @@ function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;on
    {needsBranch&&<label><span>Branch</span><select required value={form.branchId} onChange={e=>setForm({...form,branchId:e.target.value})}><option value="">Choose branch</option>{state.branches.filter(b=>b.active).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
    <label><span>Confirm your password</span><input required type="password" autoComplete="current-password" value={form.currentPassword} onChange={e=>setForm({...form,currentPassword:e.target.value})}/></label></div>
    {form.roleId==="super"&&<p className="bs-help">This invitation grants full administrative access after activation.</p>}
-   <button className="st-primary" type="submit" disabled={busy||!state.smsEnabled}>{busy?"Sending…":"Send invitation"}<ArrowRight size={17}/></button><span className="bs-help"> Valid for 4 hours.</span>
+   <button className="st-primary" type="submit" disabled={busy||!state.smsEnabled}>{busy?"Sending…":"Send invitation"}<ArrowRight size={17}/></button><span className="bs-help"> Valid for 4 hours. {!state.smsEnabled&&<a href="/settings?tab=sms">SMS settings</a>}</span>
  </form>
  <div className="bs-section-head"><h3>Staff directory</h3><label className="bs-search"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search staff"/></label></div>
- <div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{state.staff.filter(p=>matches(p.name,p.phone)).map(person=><tr key={person.id}><td><strong>{person.name}</strong></td><td>{person.phone}</td><td>{roleName(person.roleId)}</td><td>{status(person.status)}</td><td>{person.id!==state.viewer?.id&&<button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/status",{id:person.id,status:person.status==="active"?"suspended":"active"});await onSaved("Staff access updated.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{person.status==="active"?"Suspend":"Restore"}</button>}</td></tr>)}</tbody></table></div>
- <h3>Invitations</h3><div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Expiry</th><th>Status</th><th>Action</th></tr></thead><tbody>{(state.invites||[]).filter(i=>matches(i.name,i.phone)).map(i=><tr key={i.id}><td><strong>{i.name}</strong><small>{i.phone}</small></td><td>{roleName(i.roleId)}</td><td>{new Date(i.expiresAt).toLocaleString("en-GH",{timeZone:"Africa/Accra",dateStyle:"medium",timeStyle:"short"})}</td><td>{status(i.status)}</td><td>{["sent","sending"].includes(i.status)&&<button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/invite/revoke",{id:i.id});await onSaved("Invitation revoked.");}catch(e){onError(e instanceof Error?e.message:"Could not revoke");}}}>Revoke</button>}</td></tr>)}{!(state.invites||[]).length&&<tr><td colSpan={5} className="bs-empty">No invitations yet</td></tr>}</tbody></table></div></div>;
+ <div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{state.staff.filter(p=>matches(p.name,p.phone)).map(person=><tr key={person.id}><td data-label="Name"><strong>{person.name}</strong></td><td data-label="Phone">{person.phone}</td><td data-label="Role">{roleName(person.roleId)}</td><td data-label="Status">{status(person.status)}</td><td data-label="Action">{person.id!==state.viewer?.id&&<button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/status",{id:person.id,status:person.status==="active"?"suspended":"active"});await onSaved("Staff access updated.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{person.status==="active"?"Suspend":"Restore"}</button>}</td></tr>)}</tbody></table></div>
+ <h3>Invitations</h3><div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Expiry</th><th>Status</th><th>Action</th></tr></thead><tbody>{(state.invites||[]).filter(i=>matches(i.name,i.phone)).map(i=><tr key={i.id}><td data-label="Name"><strong>{i.name}</strong><small>{i.phone}</small></td><td data-label="Role">{roleName(i.roleId)}</td><td data-label="Expiry">{new Date(i.expiresAt).toLocaleString("en-GH",{timeZone:"Africa/Accra",dateStyle:"medium",timeStyle:"short"})}</td><td data-label="Status">{status(i.status)}</td><td data-label="Action">{["sent","sending"].includes(i.status)&&<button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/invite/revoke",{id:i.id});await onSaved("Invitation revoked.");}catch(e){onError(e instanceof Error?e.message:"Could not revoke");}}}>Revoke</button>}</td></tr>)}{!(state.invites||[]).length&&<tr><td data-label="Name" colSpan={5} className="bs-empty">No invitations yet</td></tr>}</tbody></table></div></div>;
 }
 function SecurityForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [form,setForm]=useState(state.security);
@@ -250,5 +272,9 @@ function SecurityForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>P
   </div><p className="st-sub">Staff sign-in currently uses a phone number and password. MFA is not active.</p><button className="st-primary" type="submit">Save security policy</button></form>;
 }
 function AuditList({state}:{state:State}){
-  return <div><h2>Activity</h2><div className="st-table-wrap"><table><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead><tbody>{state.audit.map((event,index)=><tr key={index}><td>{event.at.slice(0,16).replace("T"," ")}</td><td>{event.action}</td><td>{event.detail}</td></tr>)}</tbody></table></div></div>;
+ const [search,setSearch]=useState(""),[category,setCategory]=useState("all");
+ const names:Record<string,string>={"staff.admin_recovery":"Administrator account recovered","staff.password":"Password changed","control.setup":"Institution activated","report.export":"Report downloaded","sms.policy":"SMS policy changed","accounting.account":"Account created"};
+ const human=(a:string)=>names[a]||a.replace(/[._]/g," ").replace(/^./,c=>c.toUpperCase());
+ const rows=state.audit.filter(a=>(category==="all"||a.action.startsWith(category+"."))&&(human(a.action)+" "+a.detail+" "+a.actorId).toLowerCase().includes(search.toLowerCase()));
+ return <><div className="bs-section-head"><div><h2>Audit history</h2><p>Latest 500 recorded actions</p></div><a className="bs-secondary" href="/settings?tab=exports">Export CSV</a></div><div className="st-fields"><label>Search activity<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Action or detail"/></label><label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All activity</option>{[...new Set(state.audit.map(a=>a.action.split(".")[0]))].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="bs-activity">{rows.map((a,i)=><article className="bs-record" key={a.at+a.actorId+i}><span className="bs-activity-dot"/><div><h3>{human(a.action)}</h3><p>{a.detail}</p><small>{new Date(a.at).toLocaleString("en-GH",{timeZone:"Africa/Accra"})} · {state.staff.find(x=>x.id===a.actorId)?.name||"Recorded actor"}</small></div></article>)}</div>{!rows.length&&<p className="bs-empty">No matching activity.</p>}</>;
 }

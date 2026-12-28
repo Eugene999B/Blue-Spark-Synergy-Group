@@ -1,0 +1,52 @@
+import type {ControlState,Permission,Staff} from "./engine";
+
+export const statusNames={draft:"Draft / returned",submitted:"Branch review",recommended:"Head Office review",approved:"Approved, not released",declined:"Declined",cancelled:"Cancelled before release"} as const;
+export const exportNames=["portfolio","applications","products","staff","audit","sms","accounts"] as const;
+export type ExportKind=typeof exportNames[number];
+export type LedgerAccount={id:string;code:string;name:string;type:"ASSET"|"LIABILITY"|"EQUITY"|"INCOME"|"EXPENSE";active:boolean};
+export type SmsPolicy={senderApproved:boolean};
+export function reportingAllowed(p:readonly string[]){return p.some(x=>["finance.read","reports.branch","reports.all"].includes(x));}
+export function scopeFor(viewer:Staff,p:readonly string[]){return (branchId:string|null)=>p.includes("scope.all")&&viewer.branchId===null||viewer.branchId!==null&&viewer.branchId===branchId;}
+export function smsRows(state:ControlState){
+ const mask=(phone:string)=>phone.slice(0,6)+"****"+phone.slice(-3);
+ const status=(s:string,expires:number)=>expires<=Date.now()&&["sending","sent"].includes(s)?"expired":s;
+ return [...state.invites.map(i=>({id:i.id,kind:"Invitation",phone:mask(i.phone),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)})),...state.recoveries.map(i=>({id:i.id,kind:"Password recovery",phone:mask(state.staff.find(s=>s.id===i.staffId)?.phone||""),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}))].sort((a,b)=>b.issuedAt-a.issuedAt);
+}
+export function reportFor(state:ControlState,viewer:Staff,p:readonly string[]){
+ const scope=scopeFor(viewer,p), full=reportingAllowed(p), operations=p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x));
+ if(!full&&!operations)return null;
+ const records=state.applications.filter(a=>scope(a.branchId)&&(full||!p.includes("lending.originate")||p.includes("lending.branch_review")||p.includes("lending.head_office")||a.originatedBy===viewer.id));
+ const sum=(items:typeof records)=>items.reduce((n,a)=>n+a.principalPesewas,0);
+ const status=Object.entries(statusNames).map(([key,label])=>{const files=records.filter(a=>a.status===key);return {key,label,count:files.length,principalPesewas:sum(files)};});
+ const branches=state.branches.filter(b=>scope(b.id)).map(b=>{const files=records.filter(a=>a.branchId===b.id);return {id:b.id,name:b.name,count:files.length,approvedPesewas:sum(files.filter(a=>a.status==="approved"))};});
+ const today=new Date(), months=Array.from({length:6},(_,i)=>{const d=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()-5+i,1));const key=d.toISOString().slice(0,7);const files=records.filter(a=>a.createdAt?.startsWith(key));return {key,label:d.toLocaleDateString("en-GB",{month:"short",year:"2-digit",timeZone:"UTC"}),count:files.length,principalPesewas:sum(files)};});
+ return {scope:p.includes("scope.all")&&viewer.branchId===null?"Institution":state.branches.find(b=>b.id===viewer.branchId)?.name||"Assigned branch",count:records.length,requestedPesewas:sum(records),approvedPesewas:sum(records.filter(a=>a.status==="approved")),waiting:records.filter(a=>["submitted","recommended"].includes(a.status)).length,status,branches,months,undated:records.filter(a=>!a.createdAt).length};
+}
+export function canExport(kind:string,p:readonly string[],roleId:string):kind is ExportKind{
+ switch(kind){
+ case "portfolio":return reportingAllowed(p);
+ case "applications":return p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x));
+ case "products":return p.some(x=>["products.propose","products.approve","finance.read"].includes(x));
+ case "staff":return p.includes("staff.write");
+ case "audit":return p.includes("audit.read")&&p.includes("scope.all");
+ case "sms":return roleId==="super";
+ case "accounts":return p.includes("finance.read");
+ default:return false;
+ }
+}
+export function csv(rows:(string|number|boolean|null|undefined)[][]){
+ return "\uFEFF"+rows.map(row=>row.map(value=>{let cell=String(value??"");if(typeof value==="string"&&/^[\s]*[=+\-@\t\r]/.test(cell))cell="'"+cell;return '"'+cell.replace(/"/g,'""')+'"';}).join(",")).join("\r\n")+"\r\n";
+}
+export function exportRows(state:ControlState,viewer:Staff,p:Permission[],kind:ExportKind){
+ if(!canExport(kind,p,viewer.roleId))throw new Error("You do not have access to this report.");
+ const scope=scopeFor(viewer,p);
+ switch(kind){
+ case "portfolio":return [["Stage","Files","Requested principal (pesewas)"],...(reportFor(state,viewer,p)?.status||[]).map(x=>[x.label,x.count,x.principalPesewas])];
+ case "applications":return [["Reference","Branch","Status","Principal (pesewas)","Interest (pesewas)","Processing fee (pesewas)","Collateral (pesewas)","Net cash (pesewas)","Repayment (pesewas)"],...state.applications.filter(a=>scope(a.branchId)&&(!p.includes("lending.originate")||p.includes("lending.branch_review")||p.includes("lending.head_office")||a.originatedBy===viewer.id)).map(a=>[a.id,state.branches.find(b=>b.id===a.branchId)?.name,statusNames[a.status],a.principalPesewas,a.interestPesewas,a.feePesewas,a.price?.collateralPesewas,a.price?.netBeforeOldLoanPesewas,a.repaymentPesewas])];
+ case "products":return [["Code","Name","Version","Status","Rate basis","Rate percent","Interest method"],...state.products.filter(x=>x.status==="approved"||p.includes("products.propose")||p.includes("products.approve")).map(x=>[x.code,x.name,x.version,x.status,x.rateBasis,x.annualRatePercent,x.method])];
+ case "staff":return [["Name","Role","Branch","Status"],...state.staff.filter(s=>scope(s.branchId)).map(s=>[s.name,state.roles.find(r=>r.id===s.roleId)?.name,state.branches.find(b=>b.id===s.branchId)?.name||"Head Office",s.status])];
+ case "audit":if(viewer.branchId!==null)throw new Error("Institution-wide audit access required.");return [["Timestamp","Actor ID","Action","Detail"],...state.audit.map(a=>[a.at,a.actorId,a.action,a.detail])];
+ case "sms":return [["Type","Masked mobile","Created","Expires","Status"],...smsRows(state).map(i=>[i.kind,i.phone,new Date(i.issuedAt).toISOString(),new Date(i.expiresAt).toISOString(),i.status])];
+ case "accounts":return [["Code","Name","Account type","Active"],...(state.ledgerAccounts||[]).map(a=>[a.code,a.name,a.type,a.active])];
+ }
+}
