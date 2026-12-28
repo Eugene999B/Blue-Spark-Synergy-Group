@@ -6,6 +6,7 @@ import java.math.RoundingMode
 /** All input/output monetary amounts are integral Ghana cedi minor units (pesewas). */
 enum class LoanMethod { FLAT, REDUCING }
 enum class PaymentFrequency { WEEKLY, MONTHLY }
+enum class RateBasis { ANNUAL, FOR_THE_TERM }
 
 data class QuoteRequest(
     val principalPesewas: Long,
@@ -16,7 +17,8 @@ data class QuoteRequest(
     val processingFeePesewas: Long = 0,
     val newCollateralPesewas: Long = 0,
     val oldBalancePesewas: Long = 0,
-    val oldCollateralRefundPesewas: Long = 0
+    val oldCollateralRefundPesewas: Long = 0,
+    val rateBasis: RateBasis = RateBasis.ANNUAL
 )
 
 data class QuoteResponse(
@@ -33,6 +35,13 @@ data class QuoteResponse(
 
 /** Pure calculation. May not approve a loan, post a payment, or modify a customer balance. */
 class LoanQuoteService {
+    fun periodRate(request: QuoteRequest): BigDecimal {
+        val periods = if (request.frequency == PaymentFrequency.WEEKLY) request.termMonths * 4 else request.termMonths
+        val divisor = if (request.rateBasis == RateBasis.FOR_THE_TERM) BigDecimal.valueOf(periods.toLong())
+            else if (request.frequency == PaymentFrequency.WEEKLY) BigDecimal("48") else BigDecimal("12")
+        return BigDecimal(request.annualRatePercent).divide(BigDecimal("100"), 16, RoundingMode.HALF_EVEN)
+            .divide(divisor, 16, RoundingMode.HALF_EVEN)
+    }
     private val oneHundred = BigDecimal("100")
     private val twelve = BigDecimal("12")
     private val maxPrincipal = 10_000_000_000L
@@ -48,12 +57,11 @@ class LoanQuoteService {
         }
         require(rate >= BigDecimal.ZERO && rate <= oneHundred) { "Annual rate outside 0–100% prototype range" }
         val count = if (request.frequency == PaymentFrequency.WEEKLY) request.termMonths * 4 else request.termMonths
-        val periodRate = rate.divide(oneHundred, 16, RoundingMode.HALF_EVEN)
-            .divide(if (request.frequency == PaymentFrequency.WEEKLY) BigDecimal("48") else twelve, 16, RoundingMode.HALF_EVEN)
+        val periodRate = periodRate(request)
         val principal = BigDecimal.valueOf(request.principalPesewas)
         val interest = when(request.method) {
-            LoanMethod.FLAT -> principal.multiply(rate).multiply(BigDecimal.valueOf(request.termMonths.toLong()))
-                .divide(BigDecimal("1200"), 0, RoundingMode.HALF_EVEN).longValueExact()
+            LoanMethod.FLAT -> if (request.rateBasis == RateBasis.FOR_THE_TERM) principal.multiply(rate).divide(oneHundred, 0, RoundingMode.HALF_EVEN).longValueExact()
+                else principal.multiply(rate).multiply(BigDecimal.valueOf(request.termMonths.toLong())).divide(BigDecimal("1200"), 0, RoundingMode.HALF_EVEN).longValueExact()
             LoanMethod.REDUCING -> {
                 if (periodRate.signum() == 0) 0L else {
                     val growth = BigDecimal.ONE.add(periodRate).pow(count)

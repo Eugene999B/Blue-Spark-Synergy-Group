@@ -30,8 +30,7 @@ class RepaymentScheduleEngine(private val quoteEngine: LoanQuoteService = LoanQu
         require(disbursementDate.year in 2000..2100) { "Disbursement date outside supported range" }
         val quote=quoteEngine.calculate(request)
         val count=quote.instalments
-        val rate=BigDecimal(request.annualRatePercent).divide(BigDecimal("100"),16,RoundingMode.HALF_EVEN)
-            .divide(if(request.frequency==PaymentFrequency.WEEKLY) BigDecimal("48") else BigDecimal("12"),16,RoundingMode.HALF_EVEN)
+        val rate=quoteEngine.periodRate(request)
         var balance=request.principalPesewas
         var interestLeft=quote.interestPesewas
         val result=ArrayList<RepaymentInstalment>(count)

@@ -6,6 +6,7 @@ for (const path of ["/","/company/help","/company/security","/settings","/operat
  const r=await request(path);assert.equal(r.status,200,path);assert.equal(r.headers.get("x-frame-options"),"DENY");
 }
 assert.equal((await request("/api/exports")).status,404);
+for(const path of ["/api/quote","/api/schedule","/api/penalty","/api/servicing"])assert.equal((await request(path,{})).status,404,path);
 assert.equal((await request("/api/company-profile")).status,404);
 assert.equal((await request("/staff/login")).status,307);
 const anonymous=await readState();assert.equal(anonymous.viewer,null);assert.ok(!("customers" in anonymous));assert.ok(!("staff" in anonymous));assert.ok(!("audit" in anonymous));

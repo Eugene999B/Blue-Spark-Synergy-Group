@@ -2,7 +2,7 @@
 import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
-import {PERMISSIONS,blankProduct,priceProduct,type Permission,type PriceResult,type Product} from "../../lib/control/engine";
+import {PERMISSIONS,blankProduct,type Permission,type PriceResult,type Product} from "../../lib/control/engine";
 
 type Role={id:string;name:string;system:boolean;description:string;permissions:Permission[]};
 type Branch={id:string;code:string;name:string;active:boolean};
@@ -49,7 +49,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   return <main className="bs-workspace">
     <aside className="bs-side">
       <a className="bs-side-brand" href="/settings"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><span>Blue Spark<small>STAFF WORKSPACE</small></span></a>
-      <nav aria-label="Staff workspace"><button className="bs-nav-main" onClick={()=>setTab("overview")}><LayoutDashboard size={19}/> Overview</button><a href="/operations"><FileText size={19}/> Applications</a><a href="/workspace/customers"><Users size={19}/> Customers</a><a href="/workspace/approvals"><ClipboardCheck size={19}/> Approvals</a><a href="/staff/quote"><Calculator size={19}/> Loan calculator</a><a href="/staff/servicing"><Wallet size={19}/> Servicing calculator</a>
+      <nav aria-label="Staff workspace"><button className="bs-nav-main" onClick={()=>setTab("overview")}><LayoutDashboard size={19}/> Overview</button><a href="/operations"><FileText size={19}/> Applications</a><a href="/workspace/customers"><Users size={19}/> Customers</a><a href="/workspace/approvals"><ClipboardCheck size={19}/> Approvals</a>
       <span className="bs-nav-label">INSTITUTION</span>{visible.filter(t=>t.key!=="overview").map(({key,title,icon:Icon})=><button key={key} className={key===tab?"bs-nav-current":""} aria-current={key===tab?"page":undefined} onClick={()=>{setTab(key);setError("");setNotice("");}}><Icon size={18}/>{title}</button>)}</nav>
       <button className="bs-signout" type="button" onClick={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}><LogOut size={18}/> Sign out</button>
     </aside>
@@ -96,7 +96,7 @@ function Overview({state,navigate}:{state:State;navigate:(tab:Tab)=>void}){
  return <><div className="bs-hero"><div><span className="bs-hero-kicker">INSTITUTION WORKSPACE</span><h2>Welcome, {state.viewer?.name.split(" ")[0]}</h2><p>{state.organization.legalName}</p></div><img src="/logo-official.svg" alt=""/></div>
   <div className="bs-stat-grid">{[{label:"Active branches",value:state.branches.filter(b=>b.active).length,Icon:Building2},{label:"Approved products",value:approved,Icon:Wallet},...(isAdmin?[{label:"Active staff",value:active,Icon:Users},{label:"Pending invitations",value:pending,Icon:MailCheck}]:[])].map(({label,value,Icon})=><article className="bs-stat" key={label}><span><Icon size={21}/></span><p>{label}</p><strong>{value}</strong></article>)}</div>
   <section className="bs-overview-grid"><article className="st-work bs-work-card"><h2>Quick actions</h2><div className="bs-action-list">{isAdmin&&<><button onClick={()=>navigate("staff")}><Users size={21}/><span>Invite staff</span><ChevronRight size={18}/></button><button onClick={()=>navigate("branches")}><Building2 size={21}/><span>Manage branches</span><ChevronRight size={18}/></button><button onClick={()=>navigate("products")}><Wallet size={21}/><span>Loan products</span><ChevronRight size={18}/></button></>}<a href="/operations"><FileText size={21}/><span>Applications register</span><ChevronRight size={18}/></a></div></article>
-  <article className="st-work bs-work-card"><h2>Service status</h2><div className="bs-status-row"><span>Staff SMS</span><b className={state.smsEnabled?"bs-status active":"bs-status"}>{state.smsEnabled?"Configured":"Not configured"}</b></div><div className="bs-status-row"><span>Financial posting</span><b className="bs-status">Disabled</b></div><div className="bs-status-row"><span>Staff access</span><b className="bs-status active">Active</b></div></article></section>
+  <article className="st-work bs-work-card"><h2>Service status</h2><div className="bs-status-row"><span>Staff SMS</span><b className={state.smsEnabled?"bs-status active":"bs-status"}>{state.smsEnabled?"Configured":"Not configured"}</b></div><div className="bs-status-row"><span>Multi-factor authentication</span><b className="bs-status">Not active</b></div><div className="bs-status-row"><span>Financial posting</span><b className="bs-status">Disabled</b></div><div className="bs-status-row"><span>Staff password sign-in</span><b className="bs-status active">Active</b></div></article></section>
  </>;
 }
 function OrganizationForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
@@ -120,49 +120,52 @@ function BranchForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Pro
     </form></div>;
 }
 function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;canPropose:boolean;canApprove:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
-  const [product,setProduct]=useState<Product>(blankProduct());
-  const [sample,setSample]=useState({principal:"1000",term:"3",income:"2500"});
-  const preview=useMemo<PriceResult|null>(()=>{try{return priceProduct(product,Math.round(Number(sample.principal)*100),Number(sample.term),Math.round(Number(sample.income)*100));}catch{return null;}},[product,sample]);
-  const set=<K extends keyof Product>(key:K,value:Product[K])=>setProduct(current=>({...current,[key]:value}));
-  return <div><h2>Loan product rules</h2><p className="st-sub">Processing fee can be a fixed amount plus a percentage of principal, with an optional cap. Late charge is annual, only on the unpaid instalment, and only after the grace period. A second officer must approve before a version is used.</p>
-    {canPropose&&<form onSubmit={async event=>{event.preventDefault();try{await call("products",{product});await onSaved("Draft saved. Submit it for a second officer to approve.");}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
-      <div className="st-fields">
-        <label><span>Code</span><input value={product.code} onChange={e=>set("code",e.target.value.toUpperCase())}/></label>
+ const [product,setProduct]=useState<Product>(blankProduct());const [sample,setSample]=useState({principal:"1000",term:"3",income:"2500"});const [step,setStep]=useState(0);const [preview,setPreview]=useState<PriceResult|null>(null);const [reviewId,setReviewId]=useState("");const [busy,setBusy]=useState(false);
+ const set=<K extends keyof Product>(key:K,value:Product[K])=>{setProduct(current=>({...current,[key]:value}));setPreview(null);};
+ useEffect(()=>{setPreview(null);},[product,sample]);
+ const getPreview=async(p:Product,principal:number,term:number,income:number)=>{setBusy(true);setPreview(null);try{setPreview(await call("products/preview",{product:p,principalPesewas:principal,termMonths:term,incomePesewas:income}));}catch(e){onError(e instanceof Error?e.message:"Pricing unavailable");}finally{setBusy(false);}};
+ return <div><h2>Loan products</h2>{canPropose&&<form onSubmit={async event=>{event.preventDefault();if(step!==3||!preview)return;try{await call("products",{product});await onSaved("Draft saved. Submit it for independent approval.");setPreview(null);setStep(0);}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
+ <div className="bs-wizard" aria-label="Product setup">{["Price","Approval","Servicing","Preview"].map((label,i)=><button key={label} type="button" aria-current={i===step?"step":undefined} onClick={()=>{setStep(i);setReviewId("");setPreview(null);}}>{label}</button>)}</div>
+ {step===0&&<div className="st-fields">
+         <label><span>Code</span><input value={product.code} onChange={e=>set("code",e.target.value.toUpperCase())}/></label>
         <label><span>Name</span><input value={product.name} onChange={e=>set("name",e.target.value)}/></label>
         <label><span>Interest method</span><select value={product.method} onChange={e=>set("method",e.target.value as Product["method"])}><option value="FLAT">Flat</option><option value="REDUCING">Reducing balance</option></select></label>
         <label><span>Frequency</span><select value={product.frequency} onChange={e=>set("frequency",e.target.value as Product["frequency"])}><option value="WEEKLY">Weekly</option><option value="MONTHLY">Monthly</option></select></label>
-        <label><span>Annual interest %</span><input value={product.annualRatePercent} onChange={e=>set("annualRatePercent",e.target.value)} inputMode="decimal"/></label>
-        <label><span>Late annual %</span><input value={product.lateAnnualRatePercent} onChange={e=>set("lateAnnualRatePercent",e.target.value)} inputMode="decimal"/></label>
-        <label><span>Grace days</span><input value={product.graceDays} onChange={e=>set("graceDays",Number(e.target.value))} inputMode="numeric"/></label>
+        <label><span>Interest rate %</span><input value={product.annualRatePercent} onChange={e=>set("annualRatePercent",e.target.value)} inputMode="decimal"/></label>
         <label><span>Processing fee GHS</span><input value={(product.processingFeePesewas/100).toString()} onChange={e=>set("processingFeePesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Processing fee %</span><input value={(product.processingFeeBps/100).toString()} onChange={e=>set("processingFeeBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Fee cap GHS, blank for none</span><input value={product.processingFeeCapPesewas==null?"":(product.processingFeeCapPesewas/100).toString()} onChange={e=>set("processingFeeCapPesewas",e.target.value.trim()?Math.round(Number(e.target.value)*100):null)} inputMode="decimal"/></label>
         <label><span>Collateral fixed GHS</span><input value={(product.collateralFixedPesewas/100).toString()} onChange={e=>set("collateralFixedPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Collateral %</span><input value={(product.collateralBps/100).toString()} onChange={e=>set("collateralBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
-        <label><span>Risk premium %</span><input value={(product.riskPremiumBps/100).toString()} onChange={e=>set("riskPremiumBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Minimum months</span><input value={product.minTermMonths} onChange={e=>set("minTermMonths",Number(e.target.value))} inputMode="numeric"/></label>
         <label><span>Maximum months</span><input value={product.maxTermMonths} onChange={e=>set("maxTermMonths",Number(e.target.value))} inputMode="numeric"/></label>
         <label><span>Minimum principal GHS</span><input value={(product.minPrincipalPesewas/100).toString()} onChange={e=>set("minPrincipalPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Maximum principal GHS</span><input value={(product.maxPrincipalPesewas/100).toString()} onChange={e=>set("maxPrincipalPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
-        <label><span>Branch can approve up to GHS</span><input value={(product.branchApprovalLimitPesewas/100).toString()} onChange={e=>set("branchApprovalLimitPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
+ <label><span>Rate applies to</span><select required value={product.rateBasis} onChange={e=>set("rateBasis",e.target.value as Product["rateBasis"])}><option value="ANNUAL">Per year</option><option value="FOR_THE_TERM">Entire loan term</option></select></label>
+ </div>}
+ {step===1&&<div className="st-fields">        <label><span>Branch can approve up to GHS</span><input value={(product.branchApprovalLimitPesewas/100).toString()} onChange={e=>set("branchApprovalLimitPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Max instalment of income %</span><input value={(product.maxInstallmentToIncomeBps/100).toString()} onChange={e=>set("maxInstallmentToIncomeBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
-        <label><span>Minimum guarantors</span><input value={product.minGuarantors} onChange={e=>set("minGuarantors",Number(e.target.value))} inputMode="numeric"/></label>
+        <label><span>Minimum guarantors</span><input value={product.minGuarantors} onChange={e=>set("minGuarantors",Number(e.target.value))} inputMode="numeric"/></label></div>}
+ {step===2&&<div className="st-fields">        <label><span>Late annual %</span><input value={product.lateAnnualRatePercent} onChange={e=>set("lateAnnualRatePercent",e.target.value)} inputMode="decimal"/></label>
+        <label><span>Grace days</span><input value={product.graceDays} onChange={e=>set("graceDays",Number(e.target.value))} inputMode="numeric"/></label>
         <label><span>Early settlement</span><select value={product.earlySettlement} onChange={e=>{const early=e.target.value as Product["earlySettlement"];setProduct(current=>({...current,earlySettlement:early,unearnedRebateBps:early==="CONTRACTUAL_REMAINING"?0:early==="REDUCING_ACCRUED"?10000:current.unearnedRebateBps}));}}><option value="REBATE_UNEARNED_INTEREST">Rebate unearned interest</option><option value="REDUCING_ACCRUED">Charge accrued reducing interest</option><option value="CONTRACTUAL_REMAINING">Charge the full remaining contract</option></select></label>
         <label><span>Unearned interest rebate %</span><input value={(product.unearnedRebateBps/100).toString()} onChange={e=>set("unearnedRebateBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Overpayment</span><select value={product.surplus} onChange={e=>set("surplus",e.target.value as Product["surplus"])}><option value="REJECT">Reject</option><option value="HOLD_SUSPENSE">Hold as suspense</option></select></label>
-      </div>
-      <div className="st-fields">
-        <label><span>Sample principal GHS</span><input value={sample.principal} onChange={e=>setSample({...sample,principal:e.target.value})}/></label>
+ <label><span>Partial repayments</span><select value={String(product.allowPartial)} onChange={e=>set("allowPartial",e.target.value==="true")}><option value="true">Allowed by policy</option><option value="false">Not allowed</option></select></label>
+ <label><span>Top-up</span><select value={String(product.allowTopUp)} onChange={e=>set("allowTopUp",e.target.value==="true")}><option value="true">Allowed by policy</option><option value="false">Not allowed</option></select></label>
+ <label><span>Refinance</span><select value={String(product.allowRefinance)} onChange={e=>set("allowRefinance",e.target.value==="true")}><option value="true">Allowed by policy</option><option value="false">Not allowed</option></select></label></div>}
+ {step===3&&<><div className="st-fields">        <label><span>Sample principal GHS</span><input value={sample.principal} onChange={e=>setSample({...sample,principal:e.target.value})}/></label>
         <label><span>Sample months</span><input value={sample.term} onChange={e=>setSample({...sample,term:e.target.value})}/></label>
-        <label><span>Sample monthly income GHS</span><input value={sample.income} onChange={e=>setSample({...sample,income:e.target.value})}/></label>
-      </div>
-      {preview&&<div className="st-readiness"><div><strong>Fee</strong><span>{money(preview.processingFeePesewas)}</span></div><div><strong>Interest</strong><span>{product.method==="FLAT"?money(preview.interestPesewas):"Priced on the reducing schedule"}</span></div><div><strong>Example late charge</strong><span>{money(preview.penaltyExamplePesewas)} on GH₵ 1,000 after 10 days</span></div><div><strong>Approval</strong><span>{preview.approvalChain.join(" → ")}</span></div></div>}
-      {preview&&!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}
-      <button className="st-primary" type="submit"><SlidersHorizontal size={16}/> Save draft</button>
-    </form>}
-    <div className="st-table-wrap"><table><thead><tr><th>Product</th><th>Version</th><th>Status</th><th></th></tr></thead><tbody>{state.products.map(item=><tr key={item.id}><td><strong>{item.name}</strong><small>{item.code} · {item.annualRatePercent}% · fee {(item.processingFeeBps/100).toFixed(2)}%</small></td><td>{item.version}</td><td>{item.status}</td><td>{item.status==="draft"&&canPropose&&<button className="st-primary" type="button" onClick={async()=>{try{await call("products/submit",{id:item.id});await onSaved("Submitted for approval.");}catch(e){onError(e instanceof Error?e.message:"Submit failed");}}}>Submit</button>}{item.status==="pending"&&canApprove&&<button className="st-primary" type="button" onClick={async()=>{try{await call("products/decide",{id:item.id,approve:true});await onSaved("Product approved.");}catch(e){onError(e instanceof Error?e.message:"Approval failed");}}}>Approve</button>}</td></tr>)}</tbody></table></div>
-  </div>;
+        <label><span>Sample monthly income GHS</span><input value={sample.income} onChange={e=>setSample({...sample,income:e.target.value})}/></label></div><button type="button" className="st-primary" disabled={busy} onClick={()=>{setReviewId("");void getPreview(product,Math.round(Number(sample.principal)*100),Number(sample.term),Math.round(Number(sample.income)*100));}}>{busy?"Calculating…":"Calculate preview"}</button>{preview&&!reviewId&&<PriceSummary preview={preview}/>}<p className="bs-help">Late charge applies to unpaid instalments after the grace period. No money is posted.</p></>}
+ <div className="bs-wizard-actions">{step>0&&<button type="button" onClick={()=>setStep(step-1)}>Back</button>}{step<3?<button type="button" className="st-primary" onClick={()=>setStep(step+1)}>Next <ArrowRight size={16}/></button>:<button className="st-primary" type="submit" disabled={!preview||!!reviewId}>Save draft</button>}</div>
+ </form>}
+ <div className="bs-records">{state.products.map(item=><article key={item.id} className="bs-record"><div><h3>{item.name}</h3><p>{item.code} · v{item.version} · {item.annualRatePercent}% {item.rateBasis==="FOR_THE_TERM"?"for term":"per year"}</p><span className="bs-status">{item.status==="approved"&&!item.pricingVerified?"Revalidation required":item.status}</span></div><div className="bs-record-actions">
+ {canPropose&&<button type="button" onClick={()=>{setProduct({...item,riskPremiumBps:0,rateBasis:item.rateBasis||"ANNUAL"});setStep(0);setReviewId("");}}>Revise product</button>}
+ {item.status==="draft"&&canPropose&&<button type="button" className="st-primary" onClick={async()=>{try{await call("products/submit",{id:item.id});await onSaved("Submitted for approval.");}catch(e){onError(e instanceof Error?e.message:"Submit failed");}}}>Submit</button>}
+ {item.status==="pending"&&canApprove&&<><button type="button" disabled={busy} onClick={()=>{setReviewId(item.id);void getPreview(item,item.minPrincipalPesewas,item.minTermMonths,0);}}>Review pricing</button><button className="st-primary" type="button" disabled={reviewId!==item.id||!preview||busy} onClick={async()=>{setBusy(true);try{await call("products/decide",{id:item.id,approve:true});await onSaved("Product validated and approved.");setReviewId("");setPreview(null);}catch(e){onError(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}}}>Approve</button><button type="button" onClick={async()=>{try{await call("products/decide",{id:item.id,approve:false});await onSaved("Returned to draft.");}catch(e){onError(e instanceof Error?e.message:"Request failed");}}}>Return</button></>}</div>
+ {reviewId===item.id&&preview&&<PriceSummary preview={preview}/>}</article>)}{!state.products.length&&<p className="bs-help">No products yet. Create the first product and request independent approval.</p>}</div></div>;
 }
+function PriceSummary({preview}:{preview:PriceResult}){return <div><div className="st-readiness">{[["Cash customer receives",money(preview.netBeforeOldLoanPesewas)],["Total repayment",money(preview.repaymentPesewas)],["Interest",money(preview.interestPesewas)],["Processing fee",money(preview.processingFeePesewas)],["Collateral held",money(preview.collateralPesewas)],["Total interest and fees",money(preview.totalCostPesewas)],["Maximum instalment",money(preview.instalmentPesewas)],["Effective annual cash-flow cost",preview.effectiveAnnualRatePercent===null?"Outside display range":preview.effectiveAnnualRatePercent+"%"]].map(([label,value])=><div key={label}><strong>{label}</strong><span>{value}</span></div>)}</div><p className="bs-help">Not a regulated APR; no future collateral refund assumed. {preview.instalments} instalments. {preview.approvalChain.join(" → ")}</p>{!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}</div>;}
 function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [name,setName]=useState("");const [description,setDescription]=useState("");
   const [permissions,setPermissions]=useState<Permission[]>([]);
@@ -200,14 +203,14 @@ function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;on
 }
 function SecurityForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [form,setForm]=useState(state.security);
-  return <form onSubmit={async event=>{event.preventDefault();try{await call("security",form);await onSaved("Security policy saved. Staff MFA remains required.");}catch(e){onError(e instanceof Error?e.message:"Save failed");}}}><h2>Security policy</h2><div className="st-fields">
+  return <form onSubmit={async event=>{event.preventDefault();try{await call("security",form);await onSaved("Security policy saved. Multi-factor authentication is not configured.");}catch(e){onError(e instanceof Error?e.message:"Save failed");}}}><h2>Security policy</h2><div className="st-fields">
     <label><span>Session minutes</span><input value={form.sessionMinutes} onChange={e=>setForm({...form,sessionMinutes:Number(e.target.value)})} inputMode="numeric"/></label>
     <label><span>Minimum password length</span><input value={form.passwordMinLength} onChange={e=>setForm({...form,passwordMinLength:Number(e.target.value)})} inputMode="numeric"/></label>
     <label><span>Attempts before lockout</span><input value={form.lockoutAttempts} onChange={e=>setForm({...form,lockoutAttempts:Number(e.target.value)})} inputMode="numeric"/></label>
     <label><span>Lockout minutes</span><input value={form.lockoutMinutes} onChange={e=>setForm({...form,lockoutMinutes:Number(e.target.value)})} inputMode="numeric"/></label>
     <label><span>Quiet hour starts</span><input value={form.quietHourStart} onChange={e=>setForm({...form,quietHourStart:Number(e.target.value)})} inputMode="numeric"/></label>
     <label><span>Quiet hour ends</span><input value={form.quietHourEnd} onChange={e=>setForm({...form,quietHourEnd:Number(e.target.value)})} inputMode="numeric"/></label>
-  </div><p className="st-sub">Staff multi-factor authentication stays on. It takes effect with the company identity provider. SMS is not sent from this screen.</p><button className="st-primary" type="submit">Save security policy</button></form>;
+  </div><p className="st-sub">Staff sign-in currently uses a phone number and password. MFA is not active.</p><button className="st-primary" type="submit">Save security policy</button></form>;
 }
 function AuditList({state}:{state:State}){
   return <div><h2>Activity</h2><div className="st-table-wrap"><table><thead><tr><th>When</th><th>Action</th><th>Detail</th></tr></thead><tbody>{state.audit.map((event,index)=><tr key={index}><td>{event.at.slice(0,16).replace("T"," ")}</td><td>{event.action}</td><td>{event.detail}</td></tr>)}</tbody></table></div></div>;

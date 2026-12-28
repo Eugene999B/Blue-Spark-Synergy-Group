@@ -31,7 +31,7 @@ export interface SecurityPolicy {
 export interface Product {
   id: string; code: string; version: number; name: string; status: ProductStatus;
   method: "FLAT" | "REDUCING"; frequency: "WEEKLY" | "MONTHLY";
-  annualRatePercent: string; minTermMonths: number; maxTermMonths: number;
+  annualRatePercent: string; rateBasis: "ANNUAL" | "FOR_THE_TERM"; pricingVerified?: boolean; minTermMonths: number; maxTermMonths: number;
   minPrincipalPesewas: number; maxPrincipalPesewas: number;
   processingFeePesewas: number; processingFeeBps: number; processingFeeCapPesewas: number | null;
   collateralFixedPesewas: number; collateralBps: number; riskPremiumBps: number;
@@ -45,11 +45,13 @@ export interface Product {
 }
 export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined";
-export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean }
+export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string }
 export interface Application {
   id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
+  price?: PriceResult; policy?: Product; decisionReason?: string; externalDebtPesewas?:number; incomeEvidenceRef?:string;
+  guarantorEvidence?: {name:string; phone:string; consentRef:string; liabilityPesewas:number}[];
 }
 export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted" | "expired";
 export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
@@ -58,10 +60,12 @@ export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
   staff: Staff[]; products: Product[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[];
 }
+export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
+export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
 export interface PriceResult {
   processingFeePesewas: number; collateralPesewas: number; riskPremiumPesewas: number;
   interestPesewas: number; repaymentPesewas: number; instalments: number; instalmentPesewas: number;
-  netBeforeOldLoanPesewas: number; penaltyExamplePesewas: number; eligible: boolean; reasons: string[];
+  netBeforeOldLoanPesewas: number; totalCostPesewas:number; effectiveAnnualRatePercent:number|null; schedule:ContractRow[]; monthlyCommitmentPesewas:number; eligible: boolean; reasons: string[];
   approvalChain: string[];
 }
 
@@ -72,12 +76,12 @@ function role(id: string, name: string, description: string, permissions: Permis
 export function emptyState(): ControlState {
   return {
     organization: { legalName: "Blue Spark Synergy Group", city: "", address: "", phone: "", registrationNumber: "", publicEmail:"", publishContact:false },
-    security: { sessionMinutes: 30, passwordMinLength: 12, lockoutAttempts: 5, lockoutMinutes: 15, mfaRequiredForStaff: true, quietHourStart: 20, quietHourEnd: 7 },
+    security: { sessionMinutes: 30, passwordMinLength: 12, lockoutAttempts: 5, lockoutMinutes: 15, mfaRequiredForStaff: false, quietHourStart: 20, quietHourEnd: 7 },
     branches: [],
     roles: [
       role("super", "Super Administrator", "Configures the institution and can appoint other administrators.", ALL),
       role("head", "Head Office", "Final credit decisions, policy approval and institution reports.", ["products.approve","lending.head_office","lending.reverse","lending.write_off","reports.all","staff.write","branches.write","customers.read","audit.read","finance.read","scope.all"]),
-      role("manager", "Branch Manager", "Branch review, local staff and branch reports.", ["lending.branch_review","lending.originate","staff.write","customers.read","customers.write","reports.branch"]),
+      role("manager", "Branch Manager", "Branch review, local staff and branch reports.", ["lending.branch_review","staff.write","customers.read","customers.write","reports.branch"]),
       role("credit", "Credit Officer", "Registers customers and proposes applications and products.", ["lending.originate","lending.quote","customers.read","customers.write","products.propose"]),
       role("accountant", "Accountant", "Reads the books and prepares reconciliation.", ["finance.read","finance.reconcile","reports.branch","audit.read"]),
       role("cashier", "Cashier / Teller", "Records approved disbursements and receipts. Posting stays disabled.", ["lending.disburse","lending.collect","lending.quote"]),
@@ -116,7 +120,7 @@ export function divHalfEven(numerator: bigint, denominator: bigint): bigint {
   return negative ? -q : q;
 }
 export function percentMillionths(value: string): number {
-  if (!/^(0|[1-9]\d?)(\.\d{1,4})?$/.test(value)) throw new Error("Enter a percentage from 0 to 100 with up to four decimals.");
+  if (!/^(0|[1-9]\d?|100)(\.\d{1,4})?$/.test(value)) throw new Error("Enter a percentage from 0 to 100 with up to four decimals.");
   const [whole, fraction = ""] = value.split(".");
   const millionths = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, "0"));
   if (millionths > 100_000_000) throw new Error("Percentage cannot exceed 100.");
@@ -136,7 +140,7 @@ export function flatInterestPesewas(principal: number, annualRatePercent: string
 
 function audit(state: ControlState, actorId: string, action: string, detail: string): void {
   state.audit.unshift({ at: new Date().toISOString(), actorId, action, detail: detail.slice(0, 240) });
-  state.audit = state.audit.slice(0, 500);
+  // The persistence layer appends new events to the separate audit table.
 }
 function actorOf(state: ControlState, actorId: string): Staff {
   const actor = state.staff.find(s => s.id === actorId);
@@ -196,6 +200,7 @@ export function createRole(state: ControlState, actorId: string, input: { name: 
   if (name.length < 3 || name.length > 60) throw new Error("Role name must be 3–60 characters.");
   if (state.roles.some(r => r.name.toLowerCase() === name.toLowerCase())) throw new Error("A role with that name already exists.");
   const permissions = uniquePermissions(input.permissions);
+  if (permissions.includes("lending.originate")&&(permissions.includes("lending.branch_review")||permissions.includes("lending.head_office")))throw new Error("Originators cannot approve applications.");
   if (permissions.includes("staff.grant_admin")) throw new Error("Only the built-in Super Administrator can appoint administrators.");
   if (permissions.some(p => !held.has(p))) throw new Error("You cannot grant a permission you do not hold.");
   const created: Role = { id: crypto.randomUUID(), name, system: false, description: input.description.trim().slice(0, 180), permissions };
@@ -210,6 +215,7 @@ export function updateRole(state: ControlState, actorId: string, roleId: string,
   if (target.system) throw new Error("Built-in roles stay fixed so duties cannot be silently widened.");
   const held = new Set(permissionsOf(state, actor));
   const next = uniquePermissions(permissions);
+  if(next.includes("lending.originate")&&(next.includes("lending.branch_review")||next.includes("lending.head_office")))throw new Error("Originators cannot approve applications.");
   if (next.includes("staff.grant_admin") || next.some(p => !held.has(p))) throw new Error("That permission set is not allowed.");
   target.permissions = next;
   audit(state, actorId, "role.update", target.name);
@@ -279,8 +285,7 @@ export function recordFailure(state: ControlState, phone: string, now: number): 
   }
 }
 export function assertCanSignIn(staff: Staff, now: number): void {
-  if (staff.status !== "active") throw new Error("This account is suspended.");
-  if (staff.lockedUntil && staff.lockedUntil > now) throw new Error("This account is temporarily locked.");
+  if (staff.status !== "active" || (staff.lockedUntil && staff.lockedUntil > now)) throw new Error("Sign-in failed.");
 }
 export function recordSuccess(staff: Staff): void {
   staff.failedAttempts = 0;
@@ -327,6 +332,9 @@ export function saveProduct(state: ControlState, actorId: string, input: Product
   if (!CODE.test(code)) throw new Error("Product code must be 2–16 letters or digits.");
   const name = input.name.trim();
   if (name.length < 3 || name.length > 80) throw new Error("Product name must be 3–80 characters.");
+  if(!["ANNUAL","FOR_THE_TERM"].includes(input.rateBasis))throw new Error("Choose the interest rate basis explicitly.");
+  if(!["FLAT","REDUCING"].includes(input.method)||!["WEEKLY","MONTHLY"].includes(input.frequency))throw new Error("Choose a valid interest method and frequency.");
+  if(input.riskPremiumBps!==0)throw new Error("Risk charges are not supported. Set risk charge to zero.");
   percentMillionths(input.annualRatePercent);
   percentMillionths(input.lateAnnualRatePercent);
   if (!Number.isInteger(input.minTermMonths) || !Number.isInteger(input.maxTermMonths) || !Number.isInteger(input.graceDays) || !Number.isInteger(input.minGuarantors) || !Number.isInteger(input.processingFeeBps) || !Number.isInteger(input.collateralBps) || !Number.isInteger(input.riskPremiumBps) || !Number.isInteger(input.unearnedRebateBps) || !Number.isInteger(input.maxInstallmentToIncomeBps)) throw new Error("Terms, days and percentages must be whole numbers.");
@@ -335,7 +343,7 @@ export function saveProduct(state: ControlState, actorId: string, input: Product
   const maxPrincipal = money(input.maxPrincipalPesewas, "Maximum principal");
   if (minPrincipal < 100 || minPrincipal > maxPrincipal) throw new Error("Principal limits are invalid.");
   if (input.graceDays < 0 || input.graceDays > 90) throw new Error("Grace days must be 0–90.");
-  if (input.processingFeeBps > 10_000 || input.collateralBps > 10_000 || input.riskPremiumBps > 5_000 || input.unearnedRebateBps > 10_000 || input.maxInstallmentToIncomeBps < 500 || input.maxInstallmentToIncomeBps > 10_000) throw new Error("A percentage is outside the allowed range.");
+  if (input.processingFeeBps < 0 || input.collateralBps < 0 || input.unearnedRebateBps < 0 || input.processingFeeBps > 10_000 || input.collateralBps > 10_000 || input.riskPremiumBps > 5_000 || input.unearnedRebateBps > 10_000 || input.maxInstallmentToIncomeBps < 500 || input.maxInstallmentToIncomeBps > 10_000) throw new Error("A percentage is outside the allowed range.");
   if (input.minGuarantors < 1 || input.minGuarantors > 5) throw new Error("Guarantors must be 1–5.");
   const branchLimit = money(input.branchApprovalLimitPesewas, "Branch approval limit");
   if (branchLimit > maxPrincipal) throw new Error("Branch approval limit cannot exceed the product maximum.");
@@ -349,7 +357,7 @@ export function saveProduct(state: ControlState, actorId: string, input: Product
     processingFeePesewas: money(input.processingFeePesewas, "Processing fee"),
     processingFeeCapPesewas: input.processingFeeCapPesewas == null ? null : money(input.processingFeeCapPesewas, "Fee cap"),
     collateralFixedPesewas: money(input.collateralFixedPesewas, "Collateral"),
-    proposedBy: actorId, approvedBy: null, allocationOrder: ["PENALTY", "INTEREST", "PRINCIPAL"]
+    proposedBy: actorId, approvedBy: null, pricingVerified:false, allocationOrder: ["PENALTY", "INTEREST", "PRINCIPAL"]
   };
   state.products.push(product);
   audit(state, actorId, "product.draft", code + " v" + version);
@@ -362,7 +370,7 @@ export function submitProduct(state: ControlState, actorId: string, productId: s
   product.status = "pending";
   audit(state, actorId, "product.submit", product.code + " v" + product.version);
 }
-export function decideProduct(state: ControlState, actorId: string, productId: string, approve: boolean): void {
+export function decideProduct(state: ControlState, actorId: string, productId: string, approve: boolean, validated = false): void {
   const actor = requirePermission(state, actorId, "products.approve");
   const product = state.products.find(p => p.id === productId);
   if (!product || product.status !== "pending") throw new Error("This product is not waiting for approval.");
@@ -372,6 +380,8 @@ export function decideProduct(state: ControlState, actorId: string, productId: s
     audit(state, actorId, "product.return", product.code);
     return;
   }
+  if (!validated) throw new Error("Validate the canonical repayment schedule before approval.");
+  product.pricingVerified=true;
   for (const other of state.products) {
     if (other.code === product.code && other.status === "approved") other.status = "retired";
   }
@@ -380,31 +390,42 @@ export function decideProduct(state: ControlState, actorId: string, productId: s
   audit(state, actorId, "product.approve", product.code + " v" + product.version);
 }
 
-export function priceProduct(product: Product, principalPesewas: number, termMonths: number, incomePesewas: number, sampleOverduePesewas = 100_000, sampleDaysLate = 10): PriceResult {
-  const reasons: string[] = [];
-  if (principalPesewas < product.minPrincipalPesewas || principalPesewas > product.maxPrincipalPesewas) reasons.push("Principal is outside this product.");
-  if (termMonths < product.minTermMonths || termMonths > product.maxTermMonths) reasons.push("Term is outside this product.");
-  let fee = product.processingFeePesewas + mulBps(principalPesewas, product.processingFeeBps);
-  if (product.processingFeeCapPesewas != null) fee = Math.min(fee, product.processingFeeCapPesewas);
-  const collateral = product.collateralFixedPesewas + mulBps(principalPesewas, product.collateralBps);
-  const risk = mulBps(principalPesewas, product.riskPremiumBps);
-  const interest = product.method === "FLAT" ? flatInterestPesewas(principalPesewas, product.annualRatePercent, termMonths) : 0;
-  const repayment = principalPesewas + interest;
-  const instalments = product.frequency === "WEEKLY" ? termMonths * 4 : termMonths;
-  const instalment = Math.ceil(repayment / instalments);
-  if (incomePesewas > 0 && instalment > mulBps(incomePesewas, product.maxInstallmentToIncomeBps)) reasons.push("Instalment is above the affordability limit.");
-  const chain = principalPesewas <= product.branchApprovalLimitPesewas
-    ? ["Credit Officer", "Branch Manager"]
-    : ["Credit Officer", "Branch Manager", "Head Office"];
-  return {
-    processingFeePesewas: fee, collateralPesewas: collateral, riskPremiumPesewas: risk,
-    interestPesewas: interest, repaymentPesewas: repayment, instalments, instalmentPesewas: instalment,
-    netBeforeOldLoanPesewas: principalPesewas - fee - collateral - risk,
-    penaltyExamplePesewas: penaltyPesewas(sampleOverduePesewas, product.lateAnnualRatePercent, product.graceDays, sampleDaysLate),
-    eligible: reasons.length === 0 && principalPesewas - fee - collateral - risk >= 0,
-    reasons: principalPesewas - fee - collateral - risk < 0 ? ["Fees and collateral exceed principal.", ...reasons] : reasons,
-    approvalChain: chain
-  };
+/** Fees are product rules; all repayment/interest amounts come from Kotlin. */
+export function contractInput(product:Product, principalPesewas:number, termMonths:number){
+  money(principalPesewas,"Principal");
+  if(!Number.isInteger(termMonths)||termMonths<1||termMonths>60||termMonths<product.minTermMonths||termMonths>product.maxTermMonths||principalPesewas<product.minPrincipalPesewas||principalPesewas>product.maxPrincipalPesewas)throw new Error("Amount or term is outside the product.");
+  percentMillionths(product.annualRatePercent);
+  if(!["ANNUAL","FOR_THE_TERM"].includes(product.rateBasis))throw new Error("Confirm the rate basis.");
+  if(product.riskPremiumBps!==0)throw new Error("Risk charge is unsupported; revise the product.");
+  let fee=money(product.processingFeePesewas,"Fee")+mulBps(principalPesewas,product.processingFeeBps);
+  if(product.processingFeeCapPesewas!=null)fee=Math.min(fee,money(product.processingFeeCapPesewas,"Fee cap"));
+  const collateral=money(product.collateralFixedPesewas,"Collateral")+mulBps(principalPesewas,product.collateralBps);
+  if(fee+collateral>=principalPesewas)throw new Error("Fees and held collateral must leave positive customer cash.");
+  return {principalPesewas,termMonths,annualRatePercent:product.annualRatePercent,rateBasis:product.rateBasis,method:product.method,frequency:product.frequency,processingFeePesewas:fee,newCollateralPesewas:collateral};
+}
+function effectiveRate(cash:number,schedule:ContractRow[],frequency:Product["frequency"]):number|null{
+  // Informational cash-flow yield, excluding a future collateral refund (no assumed refund date).
+  const npv=(r:number)=>schedule.reduce((sum,row,i)=>sum+row.paymentPesewas/Math.pow(1+r,i+1),0)-cash;
+  if(npv(0)<=0)return 0;let high=1;while(high<1e8&&npv(high)>0)high*=2;if(npv(high)>0)return null;
+  let low=0;for(let i=0;i<100;i++){const mid=(low+high)/2;if(npv(mid)>0)low=mid;else high=mid;}
+  const annual=Math.expm1(Math.log1p((low+high)/2)*(frequency==="WEEKLY"?52:12))*100;
+  return Number.isFinite(annual)&&annual<1e12?Math.round(annual*100)/100:null;
+}
+export function priceProduct(product:Product,principalPesewas:number,termMonths:number,incomePesewas:number,canonical:CanonicalContract,otherMonthlyDebtPesewas=0):PriceResult {
+  const input=contractInput(product,principalPesewas,termMonths),q=canonical.quote,rows=canonical.schedule;
+  const count=product.frequency==="WEEKLY"?termMonths*4:termMonths;
+  const valid=(n:number)=>Number.isSafeInteger(n)&&n>=0;
+  if(!q||!Array.isArray(rows)||rows.length!==count||q.instalments!==count||q.method!==product.method||q.principalPesewas!==principalPesewas||q.netCashPesewas!==principalPesewas-input.processingFeePesewas-input.newCollateralPesewas||!valid(q.interestPesewas)||q.repaymentPesewas!==principalPesewas+q.interestPesewas)throw new Error("Pricing service returned an inconsistent contract.");
+  let principal=0,interest=0,payment=0,balance=principalPesewas;
+  for(let i=0;i<rows.length;i++){const row=rows[i];if(row.number!==i+1||![row.principalPesewas,row.interestPesewas,row.paymentPesewas,row.principalBalancePesewas].every(valid)||row.paymentPesewas!==row.principalPesewas+row.interestPesewas)throw new Error("Invalid schedule row.");balance-=row.principalPesewas;if(balance!==row.principalBalancePesewas)throw new Error("Schedule balance mismatch.");principal+=row.principalPesewas;interest+=row.interestPesewas;payment+=row.paymentPesewas;}
+  if(balance!==0||principal!==principalPesewas||interest!==q.interestPesewas||payment!==q.repaymentPesewas)throw new Error("Schedule does not reconcile.");
+  if(product.method==="REDUCING"&&percentMillionths(product.annualRatePercent)>0&&q.interestPesewas===0)throw new Error("Reducing interest rounds to zero; review product limits.");
+  const max=Math.max(...rows.map(r=>r.paymentPesewas));
+  const monthly=product.frequency==="WEEKLY"?Math.max(...rows.map((_,i)=>rows.slice(i,i+5).reduce((sum,r)=>sum+r.paymentPesewas,0))):max;
+  const reasons:string[]=[];
+  if(!valid(incomePesewas)||!valid(otherMonthlyDebtPesewas))throw new Error("Invalid income or debt.");
+  if(incomePesewas>0&&monthly+otherMonthlyDebtPesewas>mulBps(incomePesewas,product.maxInstallmentToIncomeBps))reasons.push("Combined monthly repayment exceeds the affordability limit.");
+  return {processingFeePesewas:input.processingFeePesewas,collateralPesewas:input.newCollateralPesewas,riskPremiumPesewas:0,interestPesewas:q.interestPesewas,repaymentPesewas:q.repaymentPesewas,instalments:count,instalmentPesewas:max,monthlyCommitmentPesewas:monthly,netBeforeOldLoanPesewas:q.netCashPesewas,totalCostPesewas:q.interestPesewas+input.processingFeePesewas,effectiveAnnualRatePercent:effectiveRate(q.netCashPesewas,rows,product.frequency),schedule:rows,eligible:reasons.length===0,reasons,approvalChain:principalPesewas<=product.branchApprovalLimitPesewas?["Credit Officer","Branch Manager"]:["Credit Officer","Branch Manager","Head Office"]};
 }
 
 export function createCustomer(state: ControlState, actorId: string, input: { name: string; phone: string; branchId: string }): Customer {
@@ -419,62 +440,72 @@ export function createCustomer(state: ControlState, actorId: string, input: { na
   audit(state, actorId, "customer.create", branch.code);
   return customer;
 }
-export function saveApplication(state: ControlState, actorId: string, input: { customerId: string; productId: string; principalPesewas: number; termMonths: number; purpose: string; guarantors: number; monthlyIncomePesewas: number }): Application {
-  const actor = requirePermission(state, actorId, "lending.originate");
-  const customer = state.customers.find(item => item.id === input.customerId && item.active);
-  if (!customer) throw new Error("Choose an active customer.");
-  branchOk(state, actor, customer.branchId, false);
-  const product = state.products.find(item => item.id === input.productId && item.status === "approved");
-  if (!product) throw new Error("Choose an approved product.");
-  const purpose = input.purpose.trim().replace(/\s+/g, " ");
-  if (purpose.length < 3 || purpose.length > 140) throw new Error("Enter the purpose of the loan.");
-  if (!Number.isInteger(input.guarantors) || input.guarantors < product.minGuarantors || input.guarantors > 5) throw new Error("This product needs at least " + product.minGuarantors + " guarantor(s).");
-  if (!Number.isInteger(input.monthlyIncomePesewas) || input.monthlyIncomePesewas <= 0 || input.monthlyIncomePesewas > 100_000_000) throw new Error("Enter the customer's monthly income.");
-  const price = priceProduct(product, input.principalPesewas, input.termMonths, input.monthlyIncomePesewas);
-  if (!price.eligible) throw new Error(price.reasons[0] || "This application does not fit the product.");
-  if (input.principalPesewas < product.minPrincipalPesewas || input.principalPesewas > product.maxPrincipalPesewas) throw new Error("Principal is outside the approved product.");
-  const application: Application = {
-    id: crypto.randomUUID(), customerId: customer.id, productId: product.id, branchId: customer.branchId,
-    principalPesewas: input.principalPesewas, termMonths: input.termMonths, purpose, guarantors: input.guarantors, monthlyIncomePesewas: input.monthlyIncomePesewas,
-    status: "draft", originatedBy: actorId, reviewedBy: null, decidedBy: null,
-    feePesewas: price.processingFeePesewas, interestPesewas: price.interestPesewas, repaymentPesewas: price.repaymentPesewas
-  };
-  state.applications.push(application);
-  audit(state, actorId, "application.draft", product.code);
-  return application;
+export function setCustomerActive(state:ControlState,actorId:string,id:string,active:boolean){
+  const actor=requirePermission(state,actorId,"customers.write");const customer=state.customers.find(c=>c.id===id);if(!customer)throw new Error("Customer not found.");branchOk(state,actor,customer.branchId,false);
+  if(!active&&state.applications.some(a=>a.customerId===id&&["submitted","recommended","approved"].includes(a.status)))throw new Error("Resolve pending or approved applications first.");
+  if(active&&state.customers.some(c=>c.id!==id&&c.active&&c.phone===customer.phone))throw new Error("Another active customer uses this phone.");
+  customer.active=active;audit(state,actorId,"customer.status",active?"Activated":"Deactivated");
 }
-export function submitApplication(state: ControlState, actorId: string, applicationId: string): void {
-  const actor = requirePermission(state, actorId, "lending.originate");
-  const application = state.applications.find(item => item.id === applicationId);
-  if (!application || application.status !== "draft" || application.originatedBy !== actor.id) throw new Error("You can only submit your own draft.");
-  application.status = "submitted";
-  audit(state, actorId, "application.submit", application.purpose.slice(0, 40));
+export function recordIdentityReview(state:ControlState,actorId:string,id:string,reference:string){
+  const actor=requirePermission(state,actorId,"lending.branch_review");const customer=state.customers.find(c=>c.id===id&&c.active);if(!customer)throw new Error("Customer not found.");branchOk(state,actor,customer.branchId,false);
+  if(actor.roleId==="super"||customer.createdBy===actorId)throw new Error("Independent branch reviewer required.");
+  if(!/^[A-Za-z0-9._/-]{4,80}$/.test(reference))throw new Error("Enter an evidence reference, not a Ghana Card number.");
+  customer.identityReviewRef=reference;audit(state,actorId,"customer.identity_review","Independent evidence reference recorded");
 }
-export function reviewApplication(state: ControlState, actorId: string, applicationId: string, recommend: boolean): void {
-  const actor = requirePermission(state, actorId, "lending.branch_review");
-  const application = state.applications.find(item => item.id === applicationId);
-  if (!application || application.status !== "submitted") throw new Error("This application is not waiting for branch review.");
-  if (application.originatedBy === actor.id) throw new Error("You cannot review your own application.");
-  branchOk(state, actor, application.branchId, false);
-  const product = state.products.find(item => item.id === application.productId);
-  if (!product) throw new Error("The product is no longer available.");
-  if (!recommend) { application.status = "declined"; application.reviewedBy = actor.id; audit(state, actorId, "application.decline", "Branch review"); return; }
-  if (application.principalPesewas <= product.branchApprovalLimitPesewas) {
-    application.status = "approved"; application.reviewedBy = actor.id; application.decidedBy = actor.id;
-    audit(state, actorId, "application.approve", "Within branch limit. Release is not enabled.");
-    return;
-  }
-  application.status = "recommended"; application.reviewedBy = actor.id;
-  audit(state, actorId, "application.recommend", "Above branch limit");
+export type ApplicationInput={id?:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;guarantors:number;monthlyIncomePesewas:number;externalDebtPesewas?:number;incomeEvidenceRef?:string;guarantorEvidence?:{name:string;phone:string;consentRef:string;liabilityPesewas:number}[]};
+function existingCommitment(state:ControlState,customerId:string,exclude?:string):number {
+  let sum=0;for(const a of state.applications.filter(a=>a.customerId===customerId&&a.id!==exclude&&["submitted","recommended","approved"].includes(a.status))){
+    if(!a.price)throw new Error("Existing application requires a verified pricing review.");
+    sum+=a.price.monthlyCommitmentPesewas;
+  }return sum;
 }
-export function decideApplication(state: ControlState, actorId: string, applicationId: string, approve: boolean): void {
-  const actor = requirePermission(state, actorId, "lending.head_office");
-  const application = state.applications.find(item => item.id === applicationId);
-  if (!application || application.status !== "recommended") throw new Error("Head Office only decides applications above the branch limit.");
-  if (application.originatedBy === actor.id || application.reviewedBy === actor.id) throw new Error("Head Office must be a different officer.");
-  application.status = approve ? "approved" : "declined";
-  application.decidedBy = actor.id;
-  audit(state, actorId, approve ? "application.approve" : "application.decline", "Head Office. Release is not enabled.");
+export function saveApplication(state:ControlState,actorId:string,input:ApplicationInput,canonical:CanonicalContract):Application{
+  const actor=requirePermission(state,actorId,"lending.originate");
+  if(permissionsOf(state,actor).includes("lending.branch_review")||permissionsOf(state,actor).includes("lending.head_office"))throw new Error("Use a dedicated originator account.");
+  const customer=state.customers.find(c=>c.id===input.customerId&&c.active);if(!customer)throw new Error("Choose an active customer.");branchOk(state,actor,customer.branchId,false);
+  const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a product approved with verified pricing.");
+  const previous=input.id?state.applications.find(a=>a.id===input.id&&a.status==="draft"&&a.originatedBy===actorId):null;
+  if(input.id&&!previous)throw new Error("Only your own draft can be edited.");
+  const purpose=input.purpose.trim().replace(/\s+/g," ");if(purpose.length<3||purpose.length>140)throw new Error("Enter the purpose of the loan.");
+  const evidence=(input.guarantorEvidence||[]).map(g=>({name:cleanName(g.name),phone:normalizePhone(g.phone),consentRef:String(g.consentRef||"").trim(),liabilityPesewas:money(g.liabilityPesewas,"Guarantor liability")}));
+  if(evidence.length<product.minGuarantors||evidence.length>5||new Set(evidence.map(g=>g.phone)).size!==evidence.length||evidence.some(g=>g.phone===customer.phone||g.consentRef.length<4||g.consentRef.length>100||g.liabilityPesewas<=0||g.liabilityPesewas>input.principalPesewas))throw new Error("Record distinct guarantors with consent evidence and liability amounts.");
+  if(!Number.isSafeInteger(input.monthlyIncomePesewas)||input.monthlyIncomePesewas<=0||input.monthlyIncomePesewas>100_000_000)throw new Error("Enter the customer's monthly income.");
+  const external=money(input.externalDebtPesewas??0,"External monthly debt");
+  const incomeEvidence=String(input.incomeEvidenceRef||"").trim().slice(0,100);
+  const price=priceProduct(product,input.principalPesewas,input.termMonths,input.monthlyIncomePesewas,canonical,external+existingCommitment(state,customer.id,previous?.id));
+  if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
+  const app:Application={id:previous?.id||crypto.randomUUID(),customerId:customer.id,productId:product.id,branchId:customer.branchId,principalPesewas:input.principalPesewas,termMonths:input.termMonths,purpose,guarantors:evidence.length,guarantorEvidence:evidence,monthlyIncomePesewas:input.monthlyIncomePesewas,externalDebtPesewas:external,incomeEvidenceRef:incomeEvidence,status:"draft",originatedBy:actorId,reviewedBy:null,decidedBy:null,feePesewas:price.processingFeePesewas,interestPesewas:price.interestPesewas,repaymentPesewas:price.repaymentPesewas,price,policy:structuredClone(product),decisionReason:previous?.decisionReason};
+  if(previous)Object.assign(previous,app);else state.applications.push(app);
+  audit(state,actorId,"application.draft",product.code);return previous||app;
+}
+export function submitApplication(state:ControlState,actorId:string,applicationId:string,canonical:CanonicalContract):void{
+  const actor=requirePermission(state,actorId,"lending.originate");const app=state.applications.find(a=>a.id===applicationId);
+  if(!app||app.status!=="draft"||app.originatedBy!==actor.id)throw new Error("You can only submit your own draft.");
+  const customer=state.customers.find(c=>c.id===app.customerId&&c.active);if(!customer?.identityReviewRef)throw new Error("Independent identity evidence review is required.");
+  if(!app.incomeEvidenceRef||!app.guarantorEvidence||app.externalDebtPesewas===undefined)throw new Error("Income, debt and guarantor evidence are required.");
+  const product=state.products.find(p=>p.id===app.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("The product is no longer approved. Choose a current product.");
+  const price=priceProduct(product,app.principalPesewas,app.termMonths,app.monthlyIncomePesewas,canonical,app.externalDebtPesewas+existingCommitment(state,app.customerId,app.id));
+  if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
+  app.price=price;app.policy=structuredClone(product);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;
+  audit(state,actorId,"application.submit",product.code);
+}
+function decisionNote(reason:string){const note=reason.trim();if(note.length<5||note.length>240)throw new Error("Provide a reason (5–240 characters).");return note;}
+export function reviewApplication(state:ControlState,actorId:string,applicationId:string,recommend:boolean,reason="",returnToOfficer=false):void{
+  const actor=requirePermission(state,actorId,"lending.branch_review");
+  if(actor.roleId==="super"||permissionsOf(state,actor).includes("lending.originate"))throw new Error("Use an independent branch approver account.");
+  const app=state.applications.find(a=>a.id===applicationId&&a.status==="submitted");if(!app)throw new Error("Application is not waiting for branch review.");if(app.originatedBy===actor.id)throw new Error("You cannot review your own application.");branchOk(state,actor,app.branchId,false);
+  if(!recommend){app.decisionReason=decisionNote(reason);app.status=returnToOfficer?"draft":"declined";app.reviewedBy=actor.id;audit(state,actorId,returnToOfficer?"application.return":"application.decline","Branch decision");return;}
+  if(!app.policy||!app.price)throw new Error("Return the legacy file for repricing.");
+  app.reviewedBy=actor.id;app.decisionReason=undefined;
+  if(app.principalPesewas<=app.policy.branchApprovalLimitPesewas){app.status="approved";app.decidedBy=actor.id;audit(state,actorId,"application.approve","Approved, not released");}else{app.status="recommended";audit(state,actorId,"application.recommend","Above branch limit");}
+}
+export function decideApplication(state:ControlState,actorId:string,applicationId:string,approve:boolean,reason="",returnToOfficer=false):void{
+  const actor=requirePermission(state,actorId,"lending.head_office");
+  const app=state.applications.find(a=>a.id===applicationId&&a.status==="recommended");if(!app)throw new Error("Head Office only decides applications above the branch limit.");
+  if(actor.roleId==="super"||app.originatedBy===actor.id||app.reviewedBy===actor.id||actor.branchId)throw new Error("Head Office must be an independent officer.");
+  if(approve&&(!app.policy||!app.price))throw new Error("Return the legacy file for repricing.");
+  if(!approve)app.decisionReason=decisionNote(reason);else app.decisionReason=undefined;
+  app.status=approve?"approved":returnToOfficer?"draft":"declined";app.decidedBy=actor.id;audit(state,actorId,approve?"application.approve":returnToOfficer?"application.return":"application.decline","Head Office decision; release disabled.");
 }
 export const INVITE_LIFETIME_MS = 4 * 60 * 60_000;
 export const RECOVERY_LIFETIME_MS = 15 * 60_000;
@@ -558,15 +589,15 @@ export function publicState(state: ControlState, viewer: Staff) {
   const all = permissions.has("scope.all") && viewer.branchId === null;
   const branch = (id: string | null) => all || (viewer.branchId !== null && viewer.branchId === id);
   const customerRead = permissions.has("customers.read") || permissions.has("customers.write");
-  const applicationRead = customerRead || permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || permissions.has("reports.branch") || permissions.has("reports.all");
+  const applicationRead = permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office");
   return {
     organization: state.organization,
     security: state.security,
     branches: state.branches.filter(b => branch(b.id)),
     roles: state.roles,
     products: state.products.filter(p => p.status === "approved" || permissions.has("products.propose") || permissions.has("products.approve")),
-    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ ...c, phone: maskPhone(c.phone) })) : [],
-    applications: applicationRead ? state.applications.filter(a => branch(a.branchId)) : [],
+    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&c.identityReviewRef?"recorded":undefined })) : [],
+    applications: applicationRead ? state.applications.filter(a => branch(a.branchId) && (!permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || a.originatedBy===viewer.id)).map(a=>({...a,guarantorEvidence:a.guarantorEvidence?.map(g=>({...g,phone:maskPhone(g.phone)}))})) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],
     invites: viewer.roleId==="super" ? state.invites.map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now())})).reverse() : [],
@@ -594,7 +625,7 @@ function cleanName(name: string): string {
 export function blankProduct(code = "WK-01"): Product {
   return {
     id: "", code, version: 0, name: "Working capital", status: "draft", method: "FLAT", frequency: "WEEKLY",
-    annualRatePercent: "24", minTermMonths: 1, maxTermMonths: 6, minPrincipalPesewas: 50_000, maxPrincipalPesewas: 2_000_000,
+    annualRatePercent: "24", rateBasis:"ANNUAL", pricingVerified:false, minTermMonths: 1, maxTermMonths: 6, minPrincipalPesewas: 50_000, maxPrincipalPesewas: 2_000_000,
     processingFeePesewas: 0, processingFeeBps: 200, processingFeeCapPesewas: null, collateralFixedPesewas: 0, collateralBps: 0,
     riskPremiumBps: 0, lateAnnualRatePercent: "12", graceDays: 3, allocationOrder: ["PENALTY", "INTEREST", "PRINCIPAL"],
     surplus: "REJECT", earlySettlement: "REBATE_UNEARNED_INTEREST", unearnedRebateBps: 10_000, allowPartial: true,

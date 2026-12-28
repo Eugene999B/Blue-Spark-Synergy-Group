@@ -4,7 +4,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
-import org.springframework.security.config.Customizer
+import java.security.MessageDigest
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.security.authorization.AuthorizationDecision
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
@@ -18,7 +20,7 @@ import org.springframework.security.web.SecurityFilterChain
 @Configuration
 @EnableWebSecurity
 @ConditionalOnProperty(prefix="blue-spark.operations",name=["enabled"],havingValue="false",matchIfMissing=true)
-class ApiSecurity {
+class ApiSecurity(@Value("\${BLUE_SPARK_PRICING_KEY:}") private val pricingKey: String) {
     @Bean
     fun apiChain(http: HttpSecurity): SecurityFilterChain {
         http
@@ -29,7 +31,13 @@ class ApiSecurity {
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests { auth ->
                 auth.requestMatchers(HttpMethod.GET, "/api/health").permitAll()
-                auth.requestMatchers(HttpMethod.POST, "/api/quotes", "/api/schedules", "/api/penalty-preview", "/api/servicing-preview").permitAll()
+                auth.requestMatchers(HttpMethod.POST, "/api/contracts/preview", "/api/contracts/validate").access { _, context ->
+                    val expected = pricingKey
+                    val provided = context.request.getHeader("X-Blue-Spark-Pricing-Key").orEmpty()
+                    AuthorizationDecision(expected.matches(Regex("[a-f0-9]{64}")) &&
+                        provided.matches(Regex("[a-f0-9]{64}")) &&
+                        MessageDigest.isEqual(expected.toByteArray(), provided.toByteArray()))
+                }
                 auth.anyRequest().denyAll()
             }
         return http.build()

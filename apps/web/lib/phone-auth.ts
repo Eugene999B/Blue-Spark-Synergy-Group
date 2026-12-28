@@ -84,3 +84,5 @@ export async function getSession(a:Audience){try{const cfg=config(a),jar=await c
 export function logout(a:Audience,req:NextRequest){if(req.headers.get("origin")!==originOf(a))return new NextResponse("Forbidden",{status:403});const r=NextResponse.redirect(originOf(a)+"/"+a+"/login",303);r.cookies.set(sessionCookie(a),"",{...cookieOptions,maxAge:0});r.cookies.set(loginCookie(a),"",{...cookieOptions,maxAge:0});r.headers.set("Cache-Control","no-store");return r;}
 
 export function accountSetup(a:Audience,kind:"activation"|"recovery"){try{const cfg=config(a);const r=NextResponse.redirect(kind==="activation"?cfg.activationUrl:cfg.recoveryUrl,302);r.headers.set("Cache-Control","no-store");r.headers.set("Referrer-Policy","no-referrer");return r;}catch{return failure(a);}}
+
+export function identityReady(a:Audience):boolean {try{config(a);return true;}catch{return false;}}

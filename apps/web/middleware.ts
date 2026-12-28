@@ -21,7 +21,7 @@ export function middleware(req:NextRequest){
   if(portal&&portal!=="staff")return locked(new NextResponse("Not found",{status:404}));
   return locked(NextResponse.next());
  }
- if(publicApi.has(path))return locked(NextResponse.next());
+ if(publicApi.has(path))return locked(new NextResponse("Not found",{status:404}));
  if(path.startsWith("/api/")&&path!=="/api/staff/registration")return locked(new NextResponse("Not found",{status:404}));
  const local= !portal;
  let destination:string|undefined;
@@ -29,7 +29,8 @@ export function middleware(req:NextRequest){
  else if(path!=="/"&&portal&&portal!==target){
    if(path.startsWith("/api/"))return locked(new NextResponse("Not found",{status:404}));
    destination=origins[target]+path;
- }else if(path==="/setup"||path==="/staff/activate")destination=(local?"":STAFF_ORIGIN)+"/settings";
+ }else if(path==="/staff/quote"||path==="/staff/servicing")destination=(local?"":STAFF_ORIGIN)+"/settings";
+ else if(path==="/setup"||path==="/staff/activate")destination=(local?"":STAFF_ORIGIN)+"/settings";
  else if(legacyStaff.some(p=>path===p||path.startsWith(p+"/")))destination=(local?"":STAFF_ORIGIN)+"/staff/account";
  if(destination){
   if(req.method!=="GET"&&req.method!=="HEAD")return locked(new NextResponse("Open the correct portal before submitting.",{status:409}));

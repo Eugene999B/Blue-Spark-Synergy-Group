@@ -1,7 +1,7 @@
-import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt, timingSafeEqual, createHmac } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { emptyState, publishedCompany, type ControlState, type Organization } from "./engine";
+import { emptyState, publishedCompany, type ControlState, type Organization, type AuditEvent } from "./engine";
 
 const FILE = process.env.BLUE_SPARK_CONTROL_FILE || "/tmp/bluespark-control.json";
 let chain: Promise<unknown> = Promise.resolve();
@@ -14,6 +14,7 @@ export function locked<T>(work: (state: ControlState) => Promise<T> | T): Promis
     if (process.env.RAILWAY_SERVICE_NAME || process.env.NODE_ENV === "production" && process.env.BLUE_SPARK_LOCAL_TEST !== "true") throw new Error("Institution database is unavailable.");
     const state = await load();
     const result = await work(state);
+    state.audit=state.audit.slice(0,500);
     await save(state);
     return result;
   });
@@ -64,7 +65,17 @@ async function databaseTransaction<T>(url: string, work: (state: ControlState) =
     await client.query("insert into bluespark_control (id, document) values (1, $1::jsonb) on conflict (id) do nothing", [JSON.stringify(emptyState())]);
     const result = await client.query<{ document: ControlState }>("select document from bluespark_control where id = 1 for update");
     const state = normalize(result.rows[0].document);
+    await client.query("create table if not exists bluespark_control_audit (seq bigserial primary key, event_text text not null, previous_hash text not null, event_hash text not null unique)");
+    await client.query("create or replace function bluespark_audit_immutable() returns trigger language plpgsql as $$ begin raise exception 'Audit events cannot be altered'; end; $$");
+    await client.query("do $$ begin if not exists (select 1 from pg_trigger where tgname='bluespark_audit_immutable_trigger' and tgrelid='bluespark_control_audit'::regclass) then create trigger bluespark_audit_immutable_trigger before update or delete or truncate on bluespark_control_audit for each statement execute function bluespark_audit_immutable(); end if; end; $$");
+    const tail=await client.query<{event_hash:string}>("select event_hash from bluespark_control_audit order by seq desc limit 1");
+    let previous=tail.rows[0]?.event_hash||"GENESIS";const oldCount=state.audit.length;
+    const key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");if(key.length!==32)throw new Error("Audit signing key unavailable.");
+    const append=async(event:AuditEvent)=>{const serialized=JSON.stringify(event);const hash=createHmac("sha256",key).update(previous+"\n"+serialized).digest("hex");await client.query("insert into bluespark_control_audit(event_text,previous_hash,event_hash) values($1,$2,$3)",[serialized,previous,hash]);previous=hash;};
+    if(!tail.rows.length)for(const event of [...state.audit].reverse())await append(event);
     const response = await work(state);
+    for(const event of state.audit.slice(0,Math.max(0,state.audit.length-oldCount)).reverse())await append(event);
+    state.audit=state.audit.slice(0,500);
     await client.query("update bluespark_control set document = $1::jsonb where id = 1", [JSON.stringify(state)]);
     await client.query("commit");
     return response;
@@ -77,13 +88,14 @@ function normalize(parsed: ControlState): ControlState {
   const base = emptyState();
   return {
     ...base, ...parsed,
-    security: { ...base.security, ...parsed.security, mfaRequiredForStaff: true },
+    security: { ...base.security, ...parsed.security, mfaRequiredForStaff: false },
     customers: parsed.customers || [],
     applications: parsed.applications || [],
     audit: parsed.audit || [],
     invites: (parsed.invites || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
     recoveries: (parsed.recoveries || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
-    roles: parsed.roles?.length ? parsed.roles : base.roles
+    products:(parsed.products||[]).map(p=>({...p,rateBasis:p.rateBasis||"ANNUAL",pricingVerified:p.pricingVerified===true})),
+    roles: parsed.roles?.length ? parsed.roles.map(r=>r.system?base.roles.find(x=>x.id===r.id)||r:{...r,permissions:r.permissions.includes("lending.originate")?r.permissions.filter(p=>p!=="lending.branch_review"&&p!=="lending.head_office"):r.permissions}) : base.roles
   };
 }
 

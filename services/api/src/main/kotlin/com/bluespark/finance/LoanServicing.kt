@@ -160,7 +160,8 @@ data class ParBand(
 data class ParReport(
     val loanCount: Int,
     val outstandingPrincipalPesewas: Long,
-    val bands: List<ParBand>
+    val bands: List<ParBand>,
+    val bandDefinition: String = "CUMULATIVE_THRESHOLDS_DO_NOT_SUM"
 )
 
 data class ServicingAccounts(

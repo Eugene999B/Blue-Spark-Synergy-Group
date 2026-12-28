@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   addFirstAdministrator, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
-  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
+  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
 const password = "Correct-Horse-12";
@@ -24,9 +24,17 @@ const head = createStaff(state, admin.id, { name: "Efua Sarpong", phone: "055400
 const draft = saveProduct(state, officer.id, { ...blankProduct("WK-01"), name: "Working capital" });
 submitProduct(state, officer.id, draft.id);
 assert.throws(() => decideProduct(state, officer.id, draft.id, true), /permission/);
-decideProduct(state, head.id, draft.id, true);
+assert.throws(()=>decideProduct(state,head.id,draft.id,true),/Validate/);
+decideProduct(state, head.id, draft.id, true,true);
 assert.equal(state.products.find(item => item.id === draft.id)?.status, "approved");
-const priced = priceProduct(draft, 100_000, 3, 250_000);
+// Canonical Kotlin fixture: GH₵1,000, 24% annual, 3 months, 12 weekly instalments.
+let remaining=100000;
+const flatContract:CanonicalContract={quote:{principalPesewas:100000,interestPesewas:6000,repaymentPesewas:106000,netCashPesewas:98000,instalments:12,method:"FLAT"},schedule:Array.from({length:12},(_,i)=>{const payment=8833+(i<4?1:0),principal=payment-500;remaining-=principal;return {number:i+1,principalPesewas:principal,interestPesewas:500,paymentPesewas:payment,principalBalancePesewas:remaining};})};
+const priced = priceProduct(draft, 100_000, 3, 250_000,flatContract);
+assert.equal(priced.instalmentPesewas,8834);
+assert.equal(priced.schedule.reduce((sum,r)=>sum+r.paymentPesewas,0),priced.repaymentPesewas);
+assert.equal(priced.totalCostPesewas,8000);
+assert.throws(()=>priceProduct(draft,100000,3,250000,{...flatContract,schedule:flatContract.schedule.slice(1)}),/inconsistent/);
 assert.equal(priced.processingFeePesewas, 2_000);
 assert.equal(priced.approvalChain.join(","), "Credit Officer,Branch Manager");
 
@@ -37,13 +45,32 @@ setStaffStatus(state, admin.id, second.id, "suspended");
 assert.equal(second.status, "suspended");
 assert.throws(() => setStaffStatus(state, admin.id, admin.id, "suspended"), /own account/);
 const customer = createCustomer(state, officer.id, { name: "Akua Mensah", phone: "0244000091", branchId: branch.id });
-const application = saveApplication(state, officer.id, { customerId: customer.id, productId: draft.id, principalPesewas: 100_000, termMonths: 3, purpose: "Stock", guarantors: 1, monthlyIncomePesewas: 250_000 });
-submitApplication(state, officer.id, application.id);
-assert.throws(() => reviewApplication(state, officer.id, application.id, true), /permission|own application/);
 const manager = createStaff(state, admin.id, { name: "Kojo Asare", phone: "0504000092", roleId: "manager", branchId: branch.id, password }, "hash-manager");
-reviewApplication(state, manager.id, application.id, true);
-assert.equal(application.status, "approved");
-assert.throws(() => decideApplication(state, head.id, application.id, true), /Head Office only/);
+assert.throws(()=>recordIdentityReview(state,officer.id,customer.id,"REF-001"),/permission/);
+recordIdentityReview(state,manager.id,customer.id,"REF-001");
+const inputLoan={customerId:customer.id,productId:draft.id,principalPesewas:100000,termMonths:3,purpose:"Stock",guarantors:1,monthlyIncomePesewas:250000,externalDebtPesewas:0,incomeEvidenceRef:"INCOME-001",guarantorEvidence:[{name:"Test Guarantor",phone:"0554000132",consentRef:"CONSENT-001",liabilityPesewas:100000}]};
+assert.throws(()=>saveApplication(state,manager.id,inputLoan,flatContract),/permission/);
+const application=saveApplication(state,officer.id,inputLoan,flatContract);
+submitApplication(state,officer.id,application.id,flatContract);
+assert.throws(()=>reviewApplication(state,officer.id,application.id,true),/permission/);
+reviewApplication(state,manager.id,application.id,false,"Verify purpose",true);
+assert.equal(application.status,"draft");
+submitApplication(state,officer.id,application.id,flatContract);
+reviewApplication(state,manager.id,application.id,true);
+assert.equal(application.status,"approved");
+assert.equal(application.price?.schedule.length,12);
+assert.equal(application.policy?.rateBasis,"ANNUAL");
+assert.throws(()=>setCustomerActive(state,officer.id,customer.id,false),/Resolve/);
+assert.throws(()=>decideApplication(state,head.id,application.id,true),/Head Office only/);
+const support=createStaff(state,admin.id,{name:"Support Agent",phone:"0554000133",roleId:"support",branchId:branch.id,password},"hash-support");
+assert.equal(publicState(state,support).applications.length,0);
+assert.ok(!JSON.stringify(publicState(state,admin)).includes("hash-admin"));
+const reducing=saveProduct(state,officer.id,{...blankProduct("RD-01"),method:"REDUCING",frequency:"MONTHLY",minTermMonths:1,maxTermMonths:1});
+submitProduct(state,officer.id,reducing.id);decideProduct(state,head.id,reducing.id,true,true);
+const reducingContract:CanonicalContract={quote:{principalPesewas:100000,interestPesewas:2000,repaymentPesewas:102000,netCashPesewas:98000,instalments:1,method:"REDUCING"},schedule:[{number:1,principalPesewas:100000,interestPesewas:2000,paymentPesewas:102000,principalBalancePesewas:0}]};
+const ra=saveApplication(state,officer.id,{...inputLoan,productId:reducing.id,termMonths:1,monthlyIncomePesewas:500000},reducingContract);
+assert.equal(ra.interestPesewas,2000);assert.equal(ra.price?.repaymentPesewas,102000);
+assert.throws(()=>priceProduct(reducing,100000,1,500000,{quote:{...reducingContract.quote,interestPesewas:0,repaymentPesewas:100000},schedule:[{...reducingContract.schedule[0],interestPesewas:0,paymentPesewas:100000}]}),/rounds to zero/);
 console.log("control plane checks passed");
 
 const otherBranch = createStaff(state, admin.id, {name:"Other Officer",phone:"0244000011", roleId:"credit",branchId:branch.id,password},"hash-other");

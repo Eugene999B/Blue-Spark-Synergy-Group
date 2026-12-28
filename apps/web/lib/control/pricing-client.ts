@@ -1,0 +1,29 @@
+import "server-only";
+import {contractInput, type CanonicalContract,type Product} from "./engine";
+function config(){
+ const key=process.env.BLUE_SPARK_PRICING_KEY||"";
+ const base=new URL(process.env.BLUE_SPARK_PRICING_URL||"http://invalid");
+ const local=process.env.BLUE_SPARK_LOCAL_TEST==="true"&&!process.env.RAILWAY_SERVICE_NAME;
+ if(!/^[a-f0-9]{64}$/.test(key)||base.protocol!=="http:"||base.username||base.password||base.pathname!=="/"||base.search||base.hash||(!base.hostname.endsWith(".railway.internal")&&!(local&&base.hostname==="127.0.0.1")))throw new Error("Private pricing service is not configured.");
+ return {base:base.origin,key};
+}
+async function request(path:string,body:unknown){
+ const {base,key}=config();
+ try{
+  const r=await fetch(base+path,{method:"POST",headers:{"content-type":"application/json","X-Blue-Spark-Pricing-Key":key},body:JSON.stringify(body),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(18000)});
+  if(!r.ok){if(r.status===400)throw new Error("Contract schedule was rejected.");throw new Error("Pricing service unavailable.");}
+  const raw=await r.text();if(raw.length>150000)throw new Error("Invalid pricing response.");
+  return JSON.parse(raw);
+ }catch(e){if(e instanceof Error&&e.message==="Contract schedule was rejected.")throw e;throw new Error("Private pricing service unavailable.");}
+}
+export async function canonicalContract(product:Product,principal:number,term:number):Promise<CanonicalContract>{
+ return request("/api/contracts/preview",contractInput(product,principal,term));
+}
+export async function validateProductSchedules(product:Product){
+ const batch=[];
+ for(let term=product.minTermMonths;term<=product.maxTermMonths;term++){
+  for(const principal of new Set([product.minPrincipalPesewas,product.maxPrincipalPesewas]))batch.push(contractInput(product,principal,term));
+ }
+ const result=await request("/api/contracts/validate",batch);
+ if(result.validated!==batch.length||!batch.length)throw new Error("Schedule validation did not complete.");
+}

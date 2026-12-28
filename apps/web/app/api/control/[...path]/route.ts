@@ -3,7 +3,9 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import { staffSmsConfigured, sendStaffLink } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
-import { createCustomer, decideApplication, reviewApplication, saveApplication, submitApplication } from "../../../../lib/control/engine";
+import { createCustomer, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput } from "../../../../lib/control/engine";
+import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
+import { isIP } from "node:net";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
 import { dummyPasswordHash, hashPassword, locked, verifyPassword } from "../../../../lib/control/store";
 
@@ -16,6 +18,7 @@ function json(body: unknown, status = 200, extra?: { name: string; value: string
   return response;
 }
 const attempts = new Map<string, number[]>();
+function clientSource(request:Request){const last=(request.headers.get("x-forwarded-for")||"").split(",").at(-1)?.trim()||"";return isIP(last)?last:"unknown-proxy";}
 function limit(key: string) {
   const now = Date.now();
   if (attempts.size >= 10000) {
@@ -87,7 +90,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     const body = await readBody(request);
     if (name === "setup") {
       if(process.env.RAILWAY_SERVICE_NAME || process.env.BLUE_SPARK_LOCAL_TEST!=="true")return json({error:"Not found"},404);
-      limit("setup:" + (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim());
+      limit("setup:" + clientSource(request));
       if (!setupAuthorized(body)) return json({ error: "Administrator setup is not authorized." }, 403);
       return await locked(async state => {
         const password = String(body.password || "");
@@ -115,7 +118,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       return await locked(async state=>{const staff=await actor(state);revokeStaffInvite(state,staff.id,String(body.id||""));return json({ok:true});});
     }
     if(name==="staff/invite/accept"||name==="staff/recovery/accept"){
-      const source=(request.headers.get("x-forwarded-for")||"local").split(",")[0].trim();
+      const source=clientSource(request);
       limit("redeem:"+source);
       const token=String(body.token||"");
       if(!/^[a-f0-9]{64}$/.test(token))return json({error:"Link is invalid or expired."},400);
@@ -131,7 +134,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     if(name==="staff/recovery/start"){
       if(!staffSmsConfigured())return json({error:"SMS recovery is unavailable. Contact Blue Spark management."},503);
-      const source=(request.headers.get("x-forwarded-for")||"local").split(",")[0].trim();
+      const source=clientSource(request);
       limit("recovery:"+source);
       let phone:string;try{phone=normalizePhone(String(body.phone||""));}catch{return json({ok:true});}
       limit("recovery-phone:"+phone);
@@ -145,9 +148,10 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       return json({ok:true});
     }
     if (name === "login") {
-      const source = (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
+      const source = clientSource(request);
       limit("login:" + source);
       return await locked(async state => {
+        if(String(body.password||"").length>200)return json({error:"Sign-in failed."},400);
         let phone = "";
         try { phone = normalizePhone(String(body.phone || "")); } catch { throw new Error("Sign-in failed."); }
         limit("phone:" + phone);
@@ -156,7 +160,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
           await verifyPassword(String(body.password || ""), await dummyPasswordHash());
           return json({ error: "Sign-in failed." }, 400);
         }
-        try { assertCanSignIn(staff, Date.now()); } catch (error) { throw error; }
+        try { assertCanSignIn(staff, Date.now()); } catch { await verifyPassword(String(body.password || ""), await dummyPasswordHash()); return json({error:"Sign-in failed."},400); }
         if (!await verifyPassword(String(body.password || ""), staff.passwordHash)) {
           recordFailure(state, phone, Date.now());
           return json({ error: "Sign-in failed." }, 400);
@@ -183,7 +187,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     return await locked(async state => {
       const staff = await actor(state);
-      if ((name === "customers" || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
+      if ((name === "customers" || name.startsWith("customers/") || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
       if (name === "organization") { saveOrganization(state, staff.id, { legalName: String(body.legalName || ""), city: String(body.city || ""), address: String(body.address || ""), phone: String(body.phone || ""), registrationNumber: String(body.registrationNumber || ""), publicEmail:String(body.publicEmail||""), publishContact:body.publishContact===true }); return json({ ok: true }); }
       if (name === "security") { saveSecurity(state, staff.id, body as unknown as SecurityPolicy); return json({ ok: true }); }
       if (name === "branches") { const branch = createBranch(state, staff.id, { code: String(body.code || ""), name: String(body.name || "") }); return json({ ok: true, id: branch.id }); }
@@ -192,14 +196,26 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "roles/update") { updateRole(state, staff.id, String(body.id || ""), (body.permissions as Permission[]) || []); return json({ ok: true }); }
       if (name === "staff") return json({error:"Use a staff invitation."},410);
       if (name === "staff/status") { setStaffStatus(state, staff.id, String(body.id || ""), body.status === "suspended" ? "suspended" : "active"); return json({ ok: true }); }
+      if(name==="products/preview"){ if(!permissionsOf(state,staff).some(p=>p==="products.propose"||p==="products.approve"||p==="lending.quote"||p==="lending.originate"))return json({error:"Not authorized"},403);limit("pricing:"+staff.id);const product=body.product as Product;const principal=Number(body.principalPesewas),term=Number(body.termMonths),income=Number(body.incomePesewas||0);return json(priceProduct(product,principal,term,income,await canonicalContract(product,principal,term))); }
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
-      if (name === "products/decide") { decideProduct(state, staff.id, String(body.id || ""), Boolean(body.approve)); return json({ ok: true }); }
+      if (name === "products/decide") { const id=String(body.id||"");const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id)throw new Error("Independent product approver required.");const approve=body.approve===true;if(approve)await validateProductSchedules(product);decideProduct(state,staff.id,id,approve,approve);return json({ok:true}); }
       if (name === "customers") { const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") }); return json({ ok: true, id: customer.id }); }
-      if (name === "applications") { const application = saveApplication(state, staff.id, { customerId: String(body.customerId || ""), productId: String(body.productId || ""), principalPesewas: Number(body.principalPesewas), termMonths: Number(body.termMonths), purpose: String(body.purpose || ""), guarantors: Number(body.guarantors), monthlyIncomePesewas: Number(body.monthlyIncomePesewas) }); return json({ ok: true, id: application.id }); }
-      if (name === "applications/submit") { submitApplication(state, staff.id, String(body.id || "")); return json({ ok: true }); }
-      if (name === "applications/review") { reviewApplication(state, staff.id, String(body.id || ""), Boolean(body.recommend)); return json({ ok: true }); }
-      if (name === "applications/decide") { decideApplication(state, staff.id, String(body.id || ""), Boolean(body.approve)); return json({ ok: true }); }
+      if(name==="customers/active"){setCustomerActive(state,staff.id,String(body.id||""),body.active===true);return json({ok:true});}
+      if(name==="customers/identity-review"){recordIdentityReview(state,staff.id,String(body.id||""),String(body.reference||""));return json({ok:true});}
+      if(name==="applications"){
+        if(!permissionsOf(state,staff).includes("lending.originate"))return json({error:"Not authorized"},403);
+        const input:ApplicationInput={id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
+        const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a verified approved product.");
+        const application=saveApplication(state,staff.id,input,await canonicalContract(product,input.principalPesewas,input.termMonths));return json({ok:true,id:application.id});
+      }
+      if(name==="applications/submit"){
+        const app=state.applications.find(a=>a.id===String(body.id||"")&&a.status==="draft"&&a.originatedBy===staff.id);if(!app||!permissionsOf(state,staff).includes("lending.originate"))throw new Error("Only your own draft may be submitted.");
+        const product=state.products.find(p=>p.id===app.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Select a current approved product.");
+        submitApplication(state,staff.id,app.id,await canonicalContract(product,app.principalPesewas,app.termMonths));return json({ok:true});
+      }
+      if(name==="applications/review"){reviewApplication(state,staff.id,String(body.id||""),body.recommend===true,String(body.reason||""),body.returnToOfficer===true);return json({ok:true});}
+      if(name==="applications/decide"){decideApplication(state,staff.id,String(body.id||""),body.approve===true,String(body.reason||""),body.returnToOfficer===true);return json({ok:true});}
       return json({ error: "Not found" }, 404);
     });
   } catch (error) { return fail(error); }

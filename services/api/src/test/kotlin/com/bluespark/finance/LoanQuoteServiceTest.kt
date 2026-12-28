@@ -40,4 +40,18 @@ class LoanQuoteServiceTest {
             assertEquals(m*4,q.schedulePesewas.size)
         }
     }
+    @Test fun `term and annual rates are explicitly different`() {
+        val annual=engine.calculate(request(rate="20"))
+        val term=engine.calculate(request(rate="20").copy(rateBasis=RateBasis.FOR_THE_TERM))
+        assertEquals(50_000L,annual.interestPesewas)
+        assertEquals(200_000L,term.interestPesewas)
+    }
+    @Test fun `reducing contract has positive interest and balances`() {
+        val r=request(method=LoanMethod.REDUCING)
+        val quote=engine.calculate(r)
+        val schedule=RepaymentScheduleEngine(engine).generate(r,java.time.LocalDate.of(2026,1,1))
+        assertTrue(quote.interestPesewas>0)
+        assertEquals(quote.repaymentPesewas,schedule.instalments.sumOf{it.paymentPesewas})
+        assertEquals(quote.interestPesewas,schedule.instalments.sumOf{it.interestPesewas})
+    }
 }
