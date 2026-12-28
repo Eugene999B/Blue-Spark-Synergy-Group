@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import type { Staff, ControlState } from "./engine";
 
 const COOKIE = "__Host-bs-control";
 function key(): Buffer {
@@ -13,12 +14,13 @@ function key(): Buffer {
   if (!globalKey.__blueSparkControlKey) globalKey.__blueSparkControlKey = randomBytes(32);
   return globalKey.__blueSparkControlKey;
 }
-export function seal(staffId: string, minutes: number, mustChangePassword: boolean): string {
-  const body = Buffer.from(JSON.stringify({ staffId, exp: Date.now() + minutes * 60_000, pwd: mustChangePassword })).toString("base64url");
+function sessionTag(staff: Staff) { return createHmac("sha256", key()).update(staff.passwordHash + ":" + (staff.sessionVersion || "")).digest("base64url"); }
+export function seal(staff: Staff, minutes: number, mustChangePassword: boolean): string {
+  const body = Buffer.from(JSON.stringify({ staffId: staff.id, exp: Date.now() + minutes * 60_000, pwd: mustChangePassword, tag: sessionTag(staff) })).toString("base64url");
   const mac = createHmac("sha256", key()).update(body).digest("base64url");
   return body + "." + mac;
 }
-export function open(token: string | undefined): { staffId: string; exp: number; pwd: boolean } | null {
+export function open(token: string | undefined): { staffId: string; exp: number; pwd: boolean; tag: string } | null {
   if (!token) return null;
   const [body, mac] = token.split(".");
   if (!body || !mac) return null;
@@ -26,13 +28,21 @@ export function open(token: string | undefined): { staffId: string; exp: number;
   const a = Buffer.from(mac);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { staffId: string; exp: number; pwd: boolean };
-  if (!payload.staffId || payload.exp < Date.now()) return null;
-  return payload;
+  try {
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { staffId: string; exp: number; pwd: boolean; tag: string };
+    if (!payload.staffId || !Number.isFinite(payload.exp) || payload.exp <= Date.now() || typeof payload.tag !== "string") return null;
+    return payload;
+  } catch { return null; }
 }
 export async function readSession() {
   const jar = await cookies();
   return open(jar.get(COOKIE)?.value);
+}
+export async function sessionStaff(state: ControlState): Promise<Staff | null> {
+  const session = await readSession();
+  if (!session) return null;
+  const staff = state.staff.find(s => s.id === session.staffId && s.status === "active");
+  return staff && sessionTag(staff) === session.tag ? staff : null;
 }
 export function cookie(token: string, minutes: number) {
   return { name: COOKIE, value: token, options: { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/", maxAge: minutes * 60 } };

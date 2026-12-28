@@ -21,7 +21,7 @@ export interface Branch { id: string; code: string; name: string; active: boolea
 export interface Staff {
   id: string; name: string; phone: string; roleId: string; branchId: string | null;
   status: StaffStatus; passwordHash: string; failedAttempts: number; lockedUntil: number | null;
-  mustChangePassword: boolean; createdBy: string | null;
+  mustChangePassword: boolean; createdBy: string | null; sessionVersion?: string;
 }
 export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string }
 export interface SecurityPolicy {
@@ -154,7 +154,7 @@ function branchOk(state: ControlState, actor: Staff, branchId: string | null, ne
 }
 
 export function addFirstAdministrator(state: ControlState, input: { name: string; phone: string; password: string }, passwordHash: string): Staff {
-  if (state.staff.some(s => s.roleId === "super" && s.status === "active")) throw new Error("An administrator already exists.");
+  if (state.staff.length !== 0) throw new Error("An administrator already exists.");
   const phone = normalizePhone(input.phone);
   checkPassword(input.password, state.security.passwordMinLength);
   if (input.password.includes(phone.slice(-9))) throw new Error("Password must not contain the phone number.");
@@ -216,6 +216,7 @@ export function createStaff(state: ControlState, actorId: string, input: { name:
   const actor = requirePermission(state, actorId, "staff.write");
   const role = state.roles.find(r => r.id === input.roleId);
   if (!role) throw new Error("Choose a role.");
+  if (actor.roleId !== "super") throw new Error("Only a Super Administrator can appoint staff.");
   const grantingAdmin = role.id === "super" || role.permissions.includes("staff.grant_admin");
   if (grantingAdmin && !permissionsOf(state, actor).includes("staff.grant_admin")) throw new Error("Only a Super Administrator can appoint another administrator.");
   const needsAll = role.permissions.includes("scope.all") || role.id === "super";
@@ -245,6 +246,8 @@ export function setStaffStatus(state: ControlState, actorId: string, staffId: st
     if (remaining < 1) throw new Error("Keep at least one active Super Administrator.");
   }
   branchOk(state, actor, target.branchId, false);
+  if (actor.roleId !== "super") throw new Error("Only a Super Administrator can change staff access.");
+  target.sessionVersion = crypto.randomUUID();
   target.status = status;
   if (status === "suspended") { target.failedAttempts = 0; target.lockedUntil = null; }
   audit(state, actorId, status === "active" ? "staff.restore" : "staff.suspend", target.roleId);
@@ -253,6 +256,7 @@ export function changePassword(state: ControlState, staffId: string, nextPasswor
   const staff = actorOf(state, staffId);
   checkPassword(nextPassword, state.security.passwordMinLength);
   if (nextPassword.includes(staff.phone.slice(-9))) throw new Error("Password must not contain the phone number.");
+  staff.sessionVersion = crypto.randomUUID();
   staff.passwordHash = passwordHash;
   staff.mustChangePassword = false;
   staff.failedAttempts = 0;
@@ -460,19 +464,25 @@ export function decideApplication(state: ControlState, actorId: string, applicat
   application.decidedBy = actor.id;
   audit(state, actorId, approve ? "application.approve" : "application.decline", "Head Office. Release is not enabled.");
 }
-export function publicState(state: ControlState) {
+export function publicState(state: ControlState, viewer: Staff) {
+  const permissions = new Set(permissionsOf(state, viewer));
+  const all = permissions.has("scope.all") && viewer.branchId === null;
+  const branch = (id: string | null) => all || (viewer.branchId !== null && viewer.branchId === id);
+  const customerRead = permissions.has("customers.read") || permissions.has("customers.write");
+  const applicationRead = customerRead || permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || permissions.has("reports.branch") || permissions.has("reports.all");
   return {
     organization: state.organization,
     security: state.security,
-    branches: state.branches,
+    branches: state.branches.filter(b => branch(b.id)),
     roles: state.roles,
-    products: state.products,
-    customers: (state.customers || []).map(item => ({ ...item, phone: maskPhone(item.phone) })),
-    applications: state.applications || [],
-    audit: state.audit,
-    staff: state.staff.map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })),
+    products: state.products.filter(p => p.status === "approved" || permissions.has("products.propose") || permissions.has("products.approve")),
+    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ ...c, phone: maskPhone(c.phone) })) : [],
+    applications: applicationRead ? state.applications.filter(a => branch(a.branchId)) : [],
+    audit: all && permissions.has("audit.read") ? state.audit : [],
+    staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],
     postingEnabled: false,
-    smsEnabled: false
+    smsEnabled: false,
+    customerOnboardingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true"
   };
 }
 export function maskPhone(phone: string): string {

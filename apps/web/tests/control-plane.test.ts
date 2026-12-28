@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   addFirstAdministrator, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
-  flatInterestPesewas, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
+  flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
 const password = "Correct-Horse-12";
@@ -45,3 +45,12 @@ reviewApplication(state, manager.id, application.id, true);
 assert.equal(application.status, "approved");
 assert.throws(() => decideApplication(state, head.id, application.id, true), /Head Office only/);
 console.log("control plane checks passed");
+
+const otherBranch = createStaff(state, admin.id, {name:"Other Officer",phone:"0244000011", roleId:"credit",branchId:branch.id,password},"hash-other");
+state.branches.push({id:"other-branch",code:"OTH",name:"Other",active:true});
+otherBranch.branchId = "other-branch";
+assert.equal(publicState(state,otherBranch).customers.length,0);
+assert.equal(publicState(state,otherBranch).applications.length,0);
+assert.equal(publicState(state,otherBranch).staff.length,0);
+assert.equal(publicState(state,admin).customers.length,1);
+assert.throws(()=>createStaff(state,manager.id,{name:"Unsafe role",phone:"0244000022",roleId:"credit",branchId:branch.id,password},"hash-x"),/Super Administrator/);

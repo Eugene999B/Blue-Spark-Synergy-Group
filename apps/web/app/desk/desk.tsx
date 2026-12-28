@@ -7,7 +7,7 @@ type Branch={id:string;name:string;active:boolean};
 type Product={id:string;code:string;name:string;status:string;minPrincipalPesewas:number;maxPrincipalPesewas:number;minTermMonths:number;maxTermMonths:number;minGuarantors:number};
 type Customer={id:string;name:string;phone:string;branchId:string;active:boolean};
 type Application={id:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;status:string;feePesewas:number;repaymentPesewas:number};
-type State={viewer:{id:string;name:string;permissions:string[]}|null;branches:Branch[];products:Product[];customers:Customer[];applications:Application[];postingEnabled:boolean};
+type State={viewer:{id:string;name:string;permissions:string[];mustChangePassword?:boolean}|null;branches:Branch[];products:Product[];customers:Customer[];applications:Application[];postingEnabled:boolean;customerOnboardingEnabled?:boolean};
 const money=(n:number)=>"GH₵ "+(n/100).toLocaleString("en-GH",{minimumFractionDigits:2,maximumFractionDigits:2});
 async function call(path:string,body?:unknown){
   const response=await fetch("/api/control/"+path,{method:body?"POST":"GET",headers:body?{"content-type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined,cache:"no-store"});
@@ -21,8 +21,8 @@ export default function Desk({module}:{module:string}){
   const [notice,setNotice]=useState("");
   async function reload(){setState(await call("state"));}
   useEffect(()=>{reload().catch(e=>setError(e.message));},[]);
-  if(!state)return <main className="st-wrap"><p>Loading the register…</p></main>;
-  if(!state.viewer)return <main className="st-wrap"><section className="st-work"><h1>Staff sign-in required</h1><p className="st-sub">There are no sample records. Open institution settings and sign in with your staff account.</p><Link className="st-primary" href="/settings">Institution settings</Link></section></main>;
+  if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading the register…"}</p></main>;
+  if(!state.viewer||state.viewer.mustChangePassword)return <main className="st-wrap"><section className="st-work"><h1>Staff sign-in required</h1><p className="st-sub">Sign in with your staff account.</p><Link className="st-primary" href="/settings">Institution settings</Link></section></main>;
   const can=(permission:string)=>state.viewer!.permissions.includes(permission);
   const customerName=(id:string)=>state.customers.find(item=>item.id===id)?.name||"Customer";
   return <main className="st-wrap">
@@ -30,8 +30,8 @@ export default function Desk({module}:{module:string}){
     <div className="st-safe"><p>Live release, collections and SMS are off. Approved applications are recorded, but no money moves.</p></div>
     {error&&<p className="calc-error" role="alert">{error}</p>}
     {notice&&<p className="st-feedback" role="status">{notice}</p>}
-    {(module==="customers"||module==="applications")&&can("customers.write")&&<CustomerForm state={state} onDone={async message=>{await reload();setNotice(message);}} onError={setError}/>}
-    {module==="applications"&&can("lending.originate")&&<ApplicationForm state={state} onDone={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+    {state.customerOnboardingEnabled&&(module==="customers"||module==="applications")&&can("customers.write")&&<CustomerForm state={state} onDone={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+    {state.customerOnboardingEnabled&&module==="applications"&&can("lending.originate")&&<ApplicationForm state={state} onDone={async message=>{await reload();setNotice(message);}} onError={setError}/>}
     <div className="st-table-wrap"><table><thead><tr><th>Record</th><th>Detail</th><th>Status</th><th></th></tr></thead><tbody>
       {module==="customers"?state.customers.map(item=><tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.phone}</td><td>{item.active?"Active":"Inactive"}</td><td></td></tr>)
       :state.applications.map(item=><tr key={item.id}><td><strong>{customerName(item.customerId)}</strong><small>{item.purpose}</small></td><td>{money(item.principalPesewas)} · {item.termMonths} months · fee {money(item.feePesewas)}</td><td>{item.status}</td><td>
@@ -55,7 +55,7 @@ function CustomerForm({state,onDone,onError}:{state:State;onDone:(m:string)=>Pro
 }
 function ApplicationForm({state,onDone,onError}:{state:State;onDone:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const products=state.products.filter(item=>item.status==="approved");
-  const [form,setForm]=useState({customerId:state.customers[0]?.id||"",productId:products[0]?.id||"",principal:"1000",term:"3",purpose:"",guarantors:"1",income:"2500"});
+  const [form,setForm]=useState({customerId:state.customers[0]?.id||"",productId:products[0]?.id||"",principal:"",term:"",purpose:"",guarantors:"",income:""});
   return <form className="st-fields" onSubmit={async event=>{event.preventDefault();try{await call("applications",{customerId:form.customerId,productId:form.productId,principalPesewas:Math.round(Number(form.principal)*100),termMonths:Number(form.term),purpose:form.purpose,guarantors:Number(form.guarantors),monthlyIncomePesewas:Math.round(Number(form.income)*100)});await onDone("Draft application saved.");}catch(e){onError(e instanceof Error?e.message:"Could not save the application");}}}>
     <label><span>Customer</span><select value={form.customerId} onChange={e=>setForm({...form,customerId:e.target.value})}>{state.customers.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
     <label><span>Approved product</span><select value={form.productId} onChange={e=>setForm({...form,productId:e.target.value})}>{products.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>

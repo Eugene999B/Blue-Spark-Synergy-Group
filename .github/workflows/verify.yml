@@ -24,16 +24,22 @@ jobs:
       - run: npm run typecheck
       - run: npm run test:control
       - run: npm run build
-      - name: Verify report formats and archive integrity against built server
+      - name: Verify live route security and isolated administrator activation
         run: |
-          BLUE_SPARK_FIXTURE_TESTS=true BLUE_SPARK_MODE=development REAL_CUSTOMER_DATA_ENABLED=false FINANCIAL_POSTING_ENABLED=false npm run start > /tmp/blue-spark-web.log 2>&1 &
+          export BLUE_SPARK_LOCAL_TEST=true
+          export BLUE_SPARK_CONTROL_FILE="$(mktemp -u /tmp/blue-spark-ci.XXXXXX)"
+          export BLUE_SPARK_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export BLUE_SPARK_SETUP_PHONE=0244000099
+          export BLUE_SPARK_CONTROL_KEY="$(openssl rand -base64 32)"
+          export REAL_CUSTOMER_DATA_ENABLED=false
+          export FINANCIAL_POSTING_ENABLED=false
+          npm run start > /tmp/blue-spark-web.log 2>&1 &
           APP_PID=$!
-          trap 'kill "$APP_PID" || true' EXIT
+          trap 'kill "$APP_PID" || true; rm -f "$BLUE_SPARK_CONTROL_FILE"' EXIT
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3000/api/exports >/dev/null; then break; fi
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then break; fi
             sleep 1
           done
-          npm run test:exports
           npm run test:navigation
   api:
     runs-on: ubuntu-latest

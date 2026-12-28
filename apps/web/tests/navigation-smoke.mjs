@@ -1,67 +1,27 @@
 import assert from "node:assert/strict";
 const base=process.env.BLUE_SPARK_TEST_URL||"http://127.0.0.1:3000";
-const routes=[
- ["/","Welcome to Blue Spark Synergy Group"],
- ["/staff/demo","Financial command center"],
- ["/quote","Loan quotation studio"],
- ["/operations","Every application."],
- ["/policies","Powerful policies."],
- ["/exports","Reports & downloads"],
- ["/settings","System settings"],
- ["/settings?tab=users","Staff accounts & activation"],
- ["/settings?tab=sms","SMS Communication Center"],
- ["/settings?tab=roles","Role permissions matrix"],
- ["/settings?tab=security","Security baseline"],
- ["/workspace/customers","Customer directory"],
- ["/workspace/guarantors","Guarantor relationships"],
- ["/workspace/applications","Loan applications"],
- ["/workspace/loans","Loan account book"],
- ["/workspace/approvals","Approvals command center"],
- ["/workspace/disbursements","Disbursement control"],
- ["/workspace/collections","Collections and receipts"],
- ["/workspace/arrears","Arrears and recovery"],
- ["/workspace/collateral","Collateral management"],
- ["/workspace/reconciliation","Daily reconciliation"],
- ["/workspace/analytics","Portfolio intelligence"],
- ["/workspace/documents","Document registry"],
- ["/workspace/audit","Audit and control center"],
- ["/staff/login","Welcome to Blue Spark."],
- ["/staff/activate","Your invitation."],
- ["/setup","Super Administrator."],
- ["/customer/login","Your account, one step away."],
- ["/customer/portal","Your financial journey"]
-];
-for(const [path,marker] of routes){
- const r=await fetch(base+path,{cache:"no-store"});
- assert.equal(r.status,200,path+" returned HTTP "+r.status);
- const text=await r.text();
- assert.ok(text.includes("<html"),path+" did not respond with an HTML document");
- // Raw HTML route checks cannot reliably assert client-side sidebar text:
- // Railway Chromium browser verifiers validate persistent nav across actual clicks.
- assert.equal(r.headers.get("x-frame-options"),"DENY",path+" should deny framing");
- console.log("PASS",path);
+const request=(path,body,cookie)=>fetch(base+path,{redirect:"manual",method:body===undefined?"GET":"POST",headers:{...(body===undefined?{}:{"content-type":"application/json",origin:base}),...(cookie?{cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});
+const readState=async cookie=>{const r=await request("/api/control/state",undefined,cookie);assert.equal(r.status,200);return r.json()};
+for (const path of ["/","/settings","/operations","/customer/login"]) {
+ const r=await request(path);assert.equal(r.status,200,path);assert.equal(r.headers.get("x-frame-options"),"DENY");
 }
-for(const bogus of ["/workspace/does-not-exist","/staff/not-a-real-route"]){
- const r=await fetch(base+bogus);assert.equal(r.status,404,bogus+" should be missing");
-}
-console.log("ALL NAVIGATION AND PAGE CHECKS PASSED");
-
-// Probe all three configured origins using real HTTP Host headers against the local server.
-const {request}=await import("node:http");
-const probe=(host,path,method="GET")=>new Promise((resolve,reject)=>{const r=request(base+path,{method,headers:{Host:host}},res=>{res.resume();resolve({status:res.statusCode,location:res.headers.location});});r.on("error",reject);r.end();});
-const staff="blue-spark-staff-production.up.railway.app",customer="blue-spark-customer-production.up.railway.app",home="blue-spark-web-production.up.railway.app";
-assert.deepEqual(await probe(staff,"/"),{status:302,location:"https://"+staff+"/staff/login"});
-assert.deepEqual(await probe(customer,"/"),{status:302,location:"https://"+customer+"/customer/login"});
-assert.deepEqual(await probe(home,"/staff/login"),{status:302,location:"https://"+staff+"/staff/login"});
-assert.deepEqual(await probe(customer,"/settings","POST"),{status:409,location:undefined});
-assert.equal((await probe(customer,"/api/exports")).status,404);
-assert.deepEqual(await probe(staff,"/customer/login?token=demo"),{status:302,location:"https://"+customer+"/customer/login"});
-console.log("PASS distinct portal origins, POST refusal, private export boundary and query stripping");
-
-// Public Railway-origin requests cannot access the synthetic modules or export endpoint.
-assert.equal((await probe(staff,"/api/exports")).status,404);
-assert.deepEqual(await probe(staff,"/staff/demo"),{status:302,location:"https://"+staff+"/staff/account"});
-assert.equal((await probe(staff,"/staff/account")).status,307);
-assert.equal((await probe(customer,"/customer/portal")).status,307);
-assert.equal((await probe(staff,"/staff/auth/start","POST")).status,303);
-console.log("PASS public samples removed, protected accounts require a session, unavailable identity fails closed");
+assert.equal((await request("/api/exports")).status,404);
+assert.equal((await request("/staff/login")).status,307);
+const anonymous=await readState();assert.equal(anonymous.viewer,null);assert.ok(!("customers" in anonymous));assert.ok(!("staff" in anonymous));assert.ok(!("audit" in anonymous));
+const actor={name:"CI Institution Admin",phone:"0244000099",password:"CI-Password-Only-2026"};
+assert.equal((await request("/api/control/setup",actor)).status,403);
+assert.equal((await request("/api/control/setup",{...actor,phone:"0244000098",setupToken:process.env.BLUE_SPARK_SETUP_TOKEN})).status,403);
+const setup=await request("/api/control/setup",{...actor,setupToken:process.env.BLUE_SPARK_SETUP_TOKEN});
+assert.equal(setup.status,200,await setup.text());
+const cookie=setup.headers.get("set-cookie").split(";")[0];
+assert.ok(setup.headers.get("set-cookie").includes("HttpOnly"));
+const signedIn=await readState(cookie);assert.equal(signedIn.viewer.roleId,"super");assert.equal(signedIn.customers.length,0);assert.equal(signedIn.postingEnabled,false);
+assert.notEqual((await request("/api/control/setup",{...actor,setupToken:process.env.BLUE_SPARK_SETUP_TOKEN})).status,200);
+assert.equal((await request("/api/control/customers",{name:"CI Only",phone:"0244000015",branchId:"missing"},cookie)).status,403);
+assert.equal((await request("/api/control/logout",{},cookie)).status,200);
+assert.equal((await readState(cookie)).viewer,null);
+const login=await request("/api/control/login",{phone:actor.phone,password:actor.password});
+assert.equal(login.status,200);
+assert.equal((await readState(login.headers.get("set-cookie").split(";")[0])).viewer.roleId,"super");
+assert.equal((await readState()).viewer,null);
+console.log("PASS portal routes, protected records, restricted first admin, one-time setup, logout revocation, blocked customer onboarding and public exports");

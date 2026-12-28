@@ -9,7 +9,7 @@ type Branch={id:string;code:string;name:string;active:boolean};
 type StaffRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;status:string;mustChangePassword:boolean};
 type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustChangePassword:boolean};
 type State={
-  ready:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
+  ready:boolean; setupAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
   organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
   branches:Branch[]; roles:Role[]; products:Product[]; staff:StaffRow[];
@@ -22,7 +22,7 @@ const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
   {key:"branches",title:"Branches",icon:Building2,need:"branches.write"},
   {key:"products",title:"Loan products",icon:Wallet,need:"products.propose"},
   {key:"roles",title:"Roles",icon:ShieldCheck,need:"roles.write"},
-  {key:"staff",title:"Staff & admins",icon:Users,need:"staff.write"},
+  {key:"staff",title:"Staff & admins",icon:Users,need:"staff.grant_admin"},
   {key:"security",title:"Security",icon:LockKeyhole,need:"security.write"},
   {key:"audit",title:"Activity",icon:ClipboardCheck,need:"audit.read"}
 ];
@@ -42,11 +42,11 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   useEffect(()=>{reload().catch(e=>setError(e.message));},[]);
   const can=(permission:Permission)=>!!state?.viewer?.permissions.includes(permission);
   const visible=tabs.filter(item=>!item.need||can(item.need)||(item.key==="products"&&can("products.approve"))||(item.key==="audit"&&can("audit.read")));
-  if(!state)return <main className="st-wrap"><p>Loading settings…</p></main>;
-  if(!state.viewer)return <Gate ready={state.ready} onDone={reload}/>;
+  if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading settings…"}</p></main>;
+  if(!state.viewer)return <Gate ready={state.ready} setupAvailable={!!state.setupAvailable} onDone={reload}/>;
   if(state.viewer.mustChangePassword)return <PasswordGate onDone={reload}/>;
   return <main className="st-wrap">
-    <header className="st-intro"><div><h1>Institution settings</h1><p>{state.viewer.name}</p></div></header>
+    <header className="st-intro"><div><h1>Institution settings</h1><p>{state.viewer.name}</p></div><div><a href="/operations">Operations</a> <button type="button" onClick={async()=>{await call("logout",{});await reload();}}>Sign out</button></div></header>
     <div className="st-safe"><ShieldCheck size={20}/><p>These rules govern fees, interest, penalties and who may act. Loan posting and SMS stay off until Blue Spark switches those services on.</p></div>
     {error&&<p className="calc-error" role="alert">{error}</p>}
     {notice&&<div className="st-feedback" role="status"><Check size={16}/>{notice}</div>}
@@ -58,24 +58,25 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="branches"&&can("branches.write")&&<BranchForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="products"&&(can("products.propose")||can("products.approve"))&&<ProductForm state={state} canPropose={can("products.propose")} canApprove={can("products.approve")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="roles"&&can("roles.write")&&<RoleForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
-        {tab==="staff"&&can("staff.write")&&<StaffForm state={state} canGrantAdmin={can("staff.grant_admin")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="staff"&&can("staff.grant_admin")&&<StaffForm state={state} canGrantAdmin={can("staff.grant_admin")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="security"&&can("security.write")&&<SecurityForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="audit"&&<AuditList state={state}/>}
       </section>
     </div>
   </main>;
 }
-function Gate({ready,onDone}:{ready:boolean;onDone:()=>Promise<unknown>}){
-  const [form,setForm]=useState({name:"",phone:"",password:""});
+function Gate({ready,setupAvailable,onDone}:{ready:boolean;setupAvailable:boolean;onDone:()=>Promise<unknown>}){
+  const [form,setForm]=useState({name:"",phone:"",password:"",setupToken:""});
   const [error,setError]=useState("");
   async function submit(event:FormEvent){
     event.preventDefault();setError("");
     try{await call(ready?"login":"setup",form);await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}
   }
   const set=(key:keyof typeof form)=>(event:ChangeEvent<HTMLInputElement>)=>setForm({...form,[key]:event.target.value});
+  if(!ready&&!setupAvailable)return <main className="st-wrap"><section className="st-work"><h1>Administrator setup</h1><p>Contact Blue Spark management to authorize setup.</p></section></main>;
   return <main className="st-wrap"><form className="st-work" onSubmit={submit}><h1>{ready?"Staff sign in":"Create the first administrator"}</h1>
     <p className="st-sub">{ready?"Use the phone number and password for your staff role.":"This account can appoint other administrators, managers, officers and custom roles. No default password is built in."}</p>
-    {!ready&&<label className="field"><span>Full name</span><input value={form.name} onChange={set("name")} autoComplete="name"/></label>}
+    {!ready&&<><label className="field"><span>Full name</span><input required value={form.name} onChange={set("name")} autoComplete="name"/></label><label className="field"><span>One-time setup key</span><input required type="password" value={form.setupToken} onChange={set("setupToken")} autoComplete="off"/></label></>}
     <label className="field"><span>Ghana mobile number</span><input value={form.phone} onChange={set("phone")} inputMode="tel" autoComplete="username" placeholder="024 000 0000"/></label>
     <label className="field"><span>Password</span><input type="password" value={form.password} onChange={set("password")} autoComplete={ready?"current-password":"new-password"}/></label>
     {error&&<p className="calc-error" role="alert">{error}</p>}
@@ -171,18 +172,18 @@ function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promi
 }
 function StaffForm({state,canGrantAdmin,onSaved,onError}:{state:State;canGrantAdmin:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [form,setForm]=useState({name:"",phone:"",roleId:state.roles.find(role=>role.id==="credit")?.id||state.roles[0].id,branchId:state.branches[0]?.id||"",password:""});
-  const [issued,setIssued]=useState("");
-  return <div><h2>Staff and administrators</h2><p className="st-sub">{canGrantAdmin?"You can appoint another Super Administrator as well as every other position.":"You can appoint positions inside your authority. Appointing an administrator requires a Super Administrator."} The temporary password is shown once and must be changed at first sign-in.</p>
+  
+  return <div><h2>Staff and administrators</h2><p className="st-sub">{canGrantAdmin?"You can appoint another Super Administrator as well as every other position.":"You can appoint positions inside your authority. Appointing an administrator requires a Super Administrator."} The temporary password must be changed at first sign-in. Share it privately with the staff member.</p>
     <div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>{state.staff.map(person=><tr key={person.id}><td><strong>{person.name}</strong></td><td>{person.phone}</td><td>{state.roles.find(role=>role.id===person.roleId)?.name}</td><td>{person.status}</td><td><button className="st-primary" type="button" onClick={async()=>{try{await call("staff/status",{id:person.id,status:person.status==="active"?"suspended":"active"});await onSaved("Staff status updated.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{person.status==="active"?"Suspend":"Restore"}</button></td></tr>)}</tbody></table></div>
-    <form className="st-fields" onSubmit={async event=>{event.preventDefault();setIssued("");try{const result=await call("staff",{...form,branchId:form.branchId||null});setIssued(result.temporaryPassword||"");setForm({...form,name:"",phone:"",password:""});await onSaved("Staff account created.");}catch(e){onError(e instanceof Error?e.message:"Could not create staff");}}}>
+    <form className="st-fields" onSubmit={async event=>{event.preventDefault();try{await call("staff",{...form,branchId:form.branchId||null});setForm({...form,name:"",phone:"",password:""});await onSaved("Staff account created.");}catch(e){onError(e instanceof Error?e.message:"Could not create staff");}}}>
       <label><span>Name</span><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
       <label><span>Phone</span><input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} placeholder="024 000 0000"/></label>
       <label><span>Role</span><select value={form.roleId} onChange={e=>setForm({...form,roleId:e.target.value})}>{state.roles.filter(role=>canGrantAdmin||role.id!=="super").map(role=><option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
       <label><span>Branch, if the role is branch-based</span><select value={form.branchId} onChange={e=>setForm({...form,branchId:e.target.value})}><option value="">All branches</option>{state.branches.filter(branch=>branch.active).map(branch=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
-      <label><span>Temporary password</span><input type="text" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label>
+      <label><span>Temporary password</span><input type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label>
       <button className="st-primary" type="submit"><Plus size={16}/> Create staff account</button>
     </form>
-    {issued&&<div className="st-inline-info"><LockKeyhole size={16}/>Temporary password: {issued}</div>}
+    
   </div>;
 }
 function SecurityForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){

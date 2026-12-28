@@ -9,6 +9,9 @@ let dummyHashPromise: Promise<string> | null = null;
 
 export function locked<T>(work: (state: ControlState) => Promise<T> | T): Promise<T> {
   const run = chain.then(async () => {
+    const url = process.env.BLUE_SPARK_DATABASE_URL;
+    if (url) return databaseTransaction(url, work);
+    if (process.env.RAILWAY_SERVICE_NAME || process.env.NODE_ENV === "production" && process.env.BLUE_SPARK_LOCAL_TEST !== "true") throw new Error("Institution database is unavailable.");
     const state = await load();
     const result = await work(state);
     await save(state);
@@ -23,8 +26,6 @@ export function dummyPasswordHash(): Promise<string> {
 }
 
 async function load(): Promise<ControlState> {
-  const fromDb = await readDatabase();
-  if (fromDb) return fromDb;
   try {
     return normalize(JSON.parse(await readFile(FILE, "utf8")) as ControlState);
   } catch {
@@ -32,7 +33,6 @@ async function load(): Promise<ControlState> {
   }
 }
 async function save(state: ControlState): Promise<void> {
-  if (await writeDatabase(state)) return;
   await mkdir(dirname(FILE), { recursive: true });
   const temporary = FILE + ".tmp";
   await writeFile(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -52,30 +52,25 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return expected.length === derived.length && timingSafeEqual(expected, derived);
 }
 
-async function database(): Promise<{ query: (sql: string, params?: unknown[]) => Promise<{ rows: { document?: ControlState }[] }>; end: () => Promise<void> } | null> {
-  const url = process.env.BLUE_SPARK_DATABASE_URL;
-  if (!url) return null;
-  const { Client } = await import("pg") as unknown as { Client: new (config: { connectionString: string }) => { connect: () => Promise<void>; query: (sql: string, params?: unknown[]) => Promise<{ rows: { document?: ControlState }[] }>; end: () => Promise<void> } };
-  const client = new Client({ connectionString: url });
+async function databaseTransaction<T>(url: string, work: (state: ControlState) => Promise<T> | T): Promise<T> {
+  const { Client } = await import("pg");
+  const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
   await client.connect();
-  return client;
-}
-async function readDatabase(): Promise<ControlState | null> {
-  const client = await database();
-  if (!client) return null;
   try {
+    await client.query("begin");
+    // Serialize initialization and all updates across replicas, not just within one Node process.
+    await client.query("select pg_advisory_xact_lock(434534, 1)");
     await client.query("create table if not exists bluespark_control (id integer primary key, document jsonb not null)");
-    const result = await client.query("select document from bluespark_control where id = 1");
-    return normalize(result.rows[0]?.document ?? emptyState());
-  } finally { await client.end(); }
-}
-async function writeDatabase(state: ControlState): Promise<boolean> {
-  const client = await database();
-  if (!client) return false;
-  try {
-    await client.query("create table if not exists bluespark_control (id integer primary key, document jsonb not null)");
-    await client.query("insert into bluespark_control (id, document) values (1, $1::jsonb) on conflict (id) do update set document = excluded.document", [JSON.stringify(state)]);
-    return true;
+    await client.query("insert into bluespark_control (id, document) values (1, $1::jsonb) on conflict (id) do nothing", [JSON.stringify(emptyState())]);
+    const result = await client.query<{ document: ControlState }>("select document from bluespark_control where id = 1 for update");
+    const state = normalize(result.rows[0].document);
+    const response = await work(state);
+    await client.query("update bluespark_control set document = $1::jsonb where id = 1", [JSON.stringify(state)]);
+    await client.query("commit");
+    return response;
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
   } finally { await client.end(); }
 }
 function normalize(parsed: ControlState): ControlState {
