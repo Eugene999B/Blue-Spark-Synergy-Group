@@ -10,7 +10,11 @@ export function scopeFor(viewer:Staff,p:readonly string[]){return (branchId:stri
 export function smsRows(state:ControlState){
  const mask=(phone:string)=>phone.slice(0,6)+"****"+phone.slice(-3);
  const status=(s:string,expires:number)=>expires<=Date.now()&&["sending","sent"].includes(s)?"expired":s;
- return [...state.invites.map(i=>({id:i.id,kind:"Invitation",phone:mask(i.phone),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)})),...state.recoveries.map(i=>({id:i.id,kind:"Password recovery",phone:mask(state.staff.find(s=>s.id===i.staffId)?.phone||""),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}))].sort((a,b)=>b.issuedAt-a.issuedAt);
+ const invitations=state.invites.map(i=>({id:i.id,kind:"Invitation",phone:mask(i.phone),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
+ const recoveries=state.recoveries.map(i=>({id:i.id,kind:"Password recovery",phone:mask(state.staff.find(s=>s.id===i.staffId)?.phone||""),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
+ const otp=(state.customerPortal?.challenges||[]).map(c=>({id:c.id,kind:c.intent==="reset"?"Customer PIN recovery":"Customer verification",phone:mask(c.phone),issuedAt:c.issuedAt,expiresAt:c.expiresAt,status:c.status==="used"||c.status==="verified"?"verified":status(c.status,c.expiresAt)}));
+ const notices=(state.smsCentre?.campaigns||[]).flatMap(c=>c.recipients.map(r=>({id:c.id+":"+r.key,kind:"Service notice",phone:mask(r.phone),issuedAt:r.updatedAt,expiresAt:null,status:r.status})));
+ return [...invitations,...recoveries,...otp,...notices].sort((a,b)=>b.issuedAt-a.issuedAt);
 }
 export function reportFor(state:ControlState,viewer:Staff,p:readonly string[]){
  const scope=scopeFor(viewer,p), full=reportingAllowed(p), operations=p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x));
@@ -46,7 +50,7 @@ export function exportRows(state:ControlState,viewer:Staff,p:Permission[],kind:E
  case "products":return [["Code","Name","Version","Status","Rate basis","Rate percent","Interest method"],...state.products.filter(x=>x.status==="approved"||p.includes("products.propose")||p.includes("products.approve")).map(x=>[x.code,x.name,x.version,x.status,x.rateBasis,x.annualRatePercent,x.method])];
  case "staff":return [["Name","Role","Branch","Status"],...state.staff.filter(s=>scope(s.branchId)).map(s=>[s.name,state.roles.find(r=>r.id===s.roleId)?.name,state.branches.find(b=>b.id===s.branchId)?.name||"Head Office",s.status])];
  case "audit":if(viewer.branchId!==null)throw new Error("Institution-wide audit access required.");return [["Timestamp","Actor ID","Action","Detail"],...state.audit.map(a=>[a.at,a.actorId,a.action,a.detail])];
- case "sms":return [["Type","Masked mobile","Created","Expires","Status"],...smsRows(state).map(i=>[i.kind,i.phone,new Date(i.issuedAt).toISOString(),new Date(i.expiresAt).toISOString(),i.status])];
+ case "sms":return [["Type","Masked mobile","Created","Expires","Status"],...smsRows(state).map(i=>[i.kind,i.phone,new Date(i.issuedAt).toISOString(),i.expiresAt===null?"":new Date(i.expiresAt).toISOString(),i.status])];
  case "journals":return [["Reference","Date","Branch","Description","Status (unposted)","Account","Debit (pesewas)","Credit (pesewas)"],...(state.journalDrafts||[]).filter(j=>scope(j.branchId)).flatMap(j=>j.lines.map(l=>[j.reference,j.date,state.branches.find(b=>b.id===j.branchId)?.name,j.description,j.status,state.ledgerAccounts?.find(a=>a.id===l.accountId)?.code,l.debitPesewas,l.creditPesewas]))];
  case "accounts":return [["Code","Name","Account type","Active"],...(state.ledgerAccounts||[]).map(a=>[a.code,a.name,a.type,a.active])];
  }

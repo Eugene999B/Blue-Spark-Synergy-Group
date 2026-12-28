@@ -1,11 +1,12 @@
 "use client";
 import CustomerWorkspace from "./customer-workspace";
+import SmsCentre from "./sms-centre";
 import {Eye,EyeOff} from "lucide-react";
 import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
 import {WorkspaceShell,SettingsLinks} from "../../components/workspace-shell";
-import {Portfolio,Accounting,SmsCentre,ExportCentre,Documents,JournalRegister,type Report,type SmsRow} from "./management";
+import {Portfolio,Accounting,ExportCentre,Documents,JournalRegister,type Report,type SmsRow} from "./management";
 import type {JournalDraft} from "../../lib/control/journal";
 import type {LedgerAccount} from "../../lib/control/reporting";
 import type {Application} from "../../lib/control/engine";
@@ -18,6 +19,7 @@ type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustCh
 type InviteRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;issuedAt:number;expiresAt:number;status:string};
 type State={
   journalDrafts?:(JournalDraft&{createdByName?:string;decidedByName?:string})[];report?:Report|null;ledgerAccounts?:LedgerAccount[];smsConfigured?:boolean;smsSenderApproved?:boolean;smsLog?:SmsRow[];applications?:Application[];
+  customerOnboardingEnabled?:boolean;customers?:{id:string;active:boolean}[];portalSummary?:{enabled:boolean;requests:number;verification:number;unread:number};
   ready:boolean; setupAvailable?:boolean; adminRecoveryAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
   organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
@@ -84,7 +86,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="account"&&<MyAccount state={state} onSaved={async()=>{await reload();setNotice("Password changed.");}}/>}
         {tab==="journals"&&can("finance.read")&&<JournalRegister accounts={state.ledgerAccounts||[]} branches={state.branches} rows={state.journalDrafts||[]} viewer={state.viewer} onSubmit={async v=>{await call("accounting/journals",v);await reload();setNotice("Journal submitted for independent review.");}} onDecide={async v=>{await call("accounting/journals/decide",v);await reload();setNotice("Journal review recorded.");}}/>}
         {tab==="accounting"&&can("finance.read")&&<Accounting accounts={state.ledgerAccounts||[]} canManage={can("finance.reconcile")&&can("scope.all")} onSave={async value=>{await call("accounting/accounts",value);await reload();setNotice("Account created.");}}/>}
-        {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
+        {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} branches={state.branches} onRefresh={reload} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
         {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer}/>}
         {tab==="documents"&&loan&&<Documents apps={state.applications||[]}/>}
         {tab==="organization"&&can("organization.write")&&<OrganizationForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
@@ -127,10 +129,19 @@ function Overview({state,navigate}:{state:State;navigate:(tab:Tab)=>void}){
  const active=state.staff.filter(item=>item.status==="active").length;
  const pending=(state.invites||[]).filter(i=>i.status==="sent"||i.status==="sending").length;
  const isAdmin=state.viewer?.roleId==="super";
- return <><div className="bs-hero"><div><span className="bs-hero-kicker">INSTITUTION WORKSPACE</span><h2>Welcome, {state.viewer?.name.split(" ")[0]}</h2><p>{state.organization.legalName}</p></div><img src="/logo-official.svg" alt=""/></div>
-  <div className="bs-stat-grid">{[{label:"Active branches",value:state.branches.filter(b=>b.active).length,Icon:Building2},{label:"Approved products",value:approved,Icon:Wallet},...(isAdmin?[{label:"Active staff",value:active,Icon:Users},{label:"Pending invitations",value:pending,Icon:MailCheck}]:[])].map(({label,value,Icon})=><article className="bs-stat" key={label}><span><Icon size={21}/></span><p>{label}</p><strong>{value}</strong></article>)}</div>
+ const p=state.viewer?.permissions||[], can=(...permissions:Permission[])=>permissions.some(x=>p.includes(x));
+ const service=state.portalSummary,report=state.report;
+ return <><header className="bs-dashboard-header"><div><p>{new Intl.DateTimeFormat("en-GH",{weekday:"long",day:"numeric",month:"long",timeZone:"Africa/Accra"}).format(new Date())}</p><h2>Welcome, {state.viewer?.name.split(" ")[0]}</h2><small>{report?.scope||state.organization.legalName}</small></div><img src="/logo-official.svg" alt="Blue Spark"/></header>
+  <div className="bs-dashboard-actions">
+   {can("customers.write")&&<a className="bs-dashboard-primary" href="/workspace/customers"><Plus size={20}/><span>Register customer</span><ChevronRight size={16}/></a>}
+   {can("lending.originate","lending.branch_review","lending.head_office")&&<a href="/operations"><FileText size={20}/><span>Loan files</span><ChevronRight size={16}/></a>}
+   {can("customers.support","customers.write","lending.originate","lending.branch_review","lending.head_office")&&<button onClick={()=>navigate("customer-services")}><Users size={20}/><span>Customer services</span><ChevronRight size={16}/></button>}
+   {isAdmin&&<button onClick={()=>navigate("sms")}><Send size={20}/><span>SMS centre</span><ChevronRight size={16}/></button>}
+  </div>
+  <div className="bs-stat-grid">{[...(can("customers.read","customers.write")?[{label:"Active customers",value:state.customers?.filter(c=>c.active).length||0,Icon:Users}]:[]),...(report?[{label:"Loan files",value:report.count,Icon:FileText},{label:"Awaiting review",value:report.waiting,Icon:ClipboardCheck}]:[]),{label:"Approved products",value:approved,Icon:Wallet},...(isAdmin?[{label:"Active staff",value:active,Icon:Users},{label:"Pending invitations",value:pending,Icon:MailCheck}]:[])].map(({label,value,Icon})=><article className="bs-stat" key={label}><span><Icon size={21}/></span><p>{label}</p><strong>{value}</strong></article>)}</div>
+  {service&&can("customers.write","customers.support","lending.originate","lending.branch_review","lending.head_office")&&<section className="st-work bs-work-card"><div className="bs-section-head"><h2>Customer work queue</h2><button className="bs-secondary" onClick={()=>navigate("customer-services")}>Open queue <ChevronRight size={16}/></button></div><div className="bs-task-list">{[{label:"Loan requests",value:service.requests,Icon:FileText},{label:"Verification cases",value:service.verification,Icon:ShieldCheck},{label:"Unread messages",value:service.unread,Icon:MailCheck}].map(({label,value,Icon})=><button key={label} onClick={()=>navigate("customer-services")}><Icon size={20}/><span>{label}</span><strong>{value}</strong><ChevronRight size={16}/></button>)}</div></section>}
   {isAdmin&&<article className="st-work bs-work-card"><h2>Institution readiness</h2><div className="bs-action-list">
- {([{ready:state.branches.some(b=>b.active),label:"Active branch",tab:"branches"},{ready:state.businessPolicies.some(p=>p.status==="approved"),label:"Approved business policy",tab:"business-policy"},{ready:approved>0,label:"Approved loan product",tab:"products"},{ready:active>1,label:"Independent staff accounts",tab:"staff"},{ready:state.smsEnabled,label:"Approved SMS sender",tab:"sms"}] as {ready:boolean;label:string;tab:Tab}[]).map(item=><button key={item.tab} onClick={()=>navigate(item.tab)}><span>{item.label}</span><b className={"bs-status "+(item.ready?"active":"pending")}>{item.ready?"Ready":"Action required"}</b><ChevronRight size={16}/></button>)}
+ {([{ready:state.branches.some(b=>b.active),label:"Active branch",tab:"branches"},{ready:state.businessPolicies.some(p=>p.status==="approved"),label:"Approved business policy",tab:"business-policy"},{ready:approved>0,label:"Approved loan product",tab:"products"},{ready:active>1,label:"Independent staff accounts",tab:"staff"},{ready:state.smsEnabled,label:"Approved SMS sender",tab:"sms"},{ready:!!state.customerOnboardingEnabled,label:"Customer registration",tab:"customer-access"},{ready:!!state.portalSummary?.enabled,label:"Customer portal",tab:"customer-access"}] as {ready:boolean;label:string;tab:Tab}[]).map(item=><button key={item.label} onClick={()=>navigate(item.tab)}><span>{item.label}</span><b className={"bs-status "+(item.ready?"active":"pending")}>{item.ready?"Ready":"Action required"}</b><ChevronRight size={16}/></button>)}
  </div></article>}
  <Portfolio report={state.report} compact/>
  <section className="bs-overview-grid"><article className="st-work bs-work-card"><h2>Quick actions</h2><div className="bs-action-list">{isAdmin&&<><button onClick={()=>navigate("staff")}><Users size={21}/><span>Invite staff</span><ChevronRight size={18}/></button><button onClick={()=>navigate("branches")}><Building2 size={21}/><span>Manage branches</span><ChevronRight size={18}/></button><button onClick={()=>navigate("products")}><Wallet size={21}/><span>Loan products</span><ChevronRight size={18}/></button></>}<a href="/operations"><FileText size={21}/><span>Applications register</span><ChevronRight size={18}/></a></div></article>

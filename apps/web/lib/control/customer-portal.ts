@@ -75,7 +75,7 @@ export function record(state:ControlState,actorId:string,action:string,detail:st
 export function customerView(state:ControlState,customer:Customer){
  const data=portal(state);const own=state.applications.filter(a=>a.customerId===customer.id);
  const active=own.some(a=>["submitted","recommended","approved"].includes(a.status))||data.requests.some(r=>r.customerId===customer.id&&["new","reviewing","needs_info"].includes(r.status));
- return {customer:{name:customer.name,branch:state.branches.find(b=>b.id===customer.branchId)?.name||"",phone:customer.phone,kyc:data.kyc.find(k=>k.customerId===customer.id)?.status||"not_started"},
+ return {customer:{name:customer.name,branch:state.branches.find(b=>b.id===customer.branchId)?.name||"",phone:customer.phone,smsServiceConsent:!!customer.smsServiceConsentAt,kyc:data.kyc.find(k=>k.customerId===customer.id)?.status||"not_started"},
  firstLoanLimitPesewas:data.firstLoanLimitPesewas??null,products:state.businessPolicies.some(p=>p.status==="approved")?state.products.filter(p=>p.status==="approved"&&p.pricingVerified).map(p=>({id:p.id,name:p.name,minPrincipalPesewas:p.minPrincipalPesewas,maxPrincipalPesewas:p.maxPrincipalPesewas,minTermMonths:p.minTermMonths,maxTermMonths:p.maxTermMonths})):[],
  requests:data.requests.filter(r=>r.customerId===customer.id).map(({assignedTo,...r})=>r),
  applications:own.filter(a=>a.status!=="draft").map(a=>({id:a.id,status:a.status,principalPesewas:a.principalPesewas,repaymentPesewas:a.repaymentPesewas,receivedPesewas:a.price?.netBeforeOldLoanPesewas??null,createdAt:a.createdAt,product:state.products.find(p=>p.id===a.productId)?.name||"Loan",schedule:a.price?.schedule||[]})),

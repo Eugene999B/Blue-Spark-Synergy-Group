@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test:exports": "node tests/exports-smoke.mjs",
     "test:navigation": "node tests/navigation-smoke.mjs",
-    "test:control": "node --experimental-strip-types --test tests/control-plane.test.ts tests/reporting.test.ts tests/customer-portal.test.ts"
+    "test:control": "node --experimental-strip-types --test tests/control-plane.test.ts tests/reporting.test.ts tests/customer-portal.test.ts tests/sms-centre.test.ts"
   },
   "dependencies": {
     "jose": "6.1.0",

@@ -7,7 +7,8 @@ import {configureSms,addLedgerAccount,recordExport} from "../../../../lib/contro
 import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
-import { staffSmsConfigured, sendStaffLink } from "../../../../lib/control/staff-sms";
+import {smsCentreView,createSmsCampaign,reserveSmsBatch,finishSmsBatch,actionSmsCampaign,saveSmsTemplate,deleteSmsTemplate} from "../../../../lib/control/sms-centre";
+import { staffSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
 import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
@@ -74,18 +75,19 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
+      if(name==="sms-centre"){if(!staff||staff.mustChangePassword||staff.roleId!=="super")return json({error:"Administrator access required."},403);return json({...smsCentreView(state,staff,process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now()),noticeEnabled:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if(name==="portal"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json({...staffPortalView(state,staff,permissionsOf(state,staff)),live:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",verifiedEvidenceAvailable:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",smsAvailable:process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
       if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
       const viewer = { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
-      const p=permissionsOf(state,staff);
-      return json({ ready, viewer, ...publicState(state, staff), report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
+      const p=permissionsOf(state,staff), services=staffPortalView(state,staff,p);
+      return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
     });
   } catch (error) { return fail(error); }
 }
@@ -259,8 +261,24 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         return json({ok:true,id:application.id});
       });
     }
+    // Reserve under row lock, submit to Arkesel outside the institution lock, then record the real outcome.
+    if(name==="sms-centre/dispatch"){
+      const prepared=await locked(async state=>{const staff=await actor(state);if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
+       return reserveSmsBatch(state,staff,String(body.id||""),process.env.REAL_CUSTOMER_DATA_ENABLED==="true",process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured(),Date.now());});
+      const outcomes=await Promise.all(prepared.batch.map(async r=>({key:r.key,outcome:await sendServiceNotice(r.phone,prepared.message)})));
+      await locked(state=>finishSmsBatch(state,prepared.id,outcomes,Date.now()));
+      return json({ok:true,submitted:outcomes.length,accepted:outcomes.filter(x=>x.outcome.status==="accepted").length});
+    }
     return await locked(async state => {
       const staff = await actor(state);
+      if(name.startsWith("sms-centre/")){
+       if(staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
+       if(name==="sms-centre/campaign")return json({ok:true,...createSmsCampaign(state,staff,{title:body.title,message:body.message,keys:body.keys},process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now())});
+       if(name==="sms-centre/template"){saveSmsTemplate(state,staff,String(body.id||""),body.title,body.message);return json({ok:true});}
+       if(name==="sms-centre/template/remove"){deleteSmsTemplate(state,staff,String(body.id||""));return json({ok:true});}
+       if(name==="sms-centre/cancel"||name==="sms-centre/retry"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");actionSmsCampaign(state,staff,String(body.id||""),name==="sms-centre/cancel"?"cancel":"retry",Date.now());return json({ok:true});}
+       return json({error:"Not found"},404);
+      }
       if ((name === "customers" || name.startsWith("customers/") || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
       if(name==="staff/assignment"){
         if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");

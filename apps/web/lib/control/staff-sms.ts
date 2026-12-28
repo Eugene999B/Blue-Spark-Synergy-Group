@@ -26,3 +26,17 @@ export async function sendCustomerOtp(phone:string,code:string):Promise<boolean>
   return r.ok&&(await r.json() as {status?:string}).status==="success";
  }catch{return false;}
 }
+
+/** Only called after a campaign recipient is reserved in the staff-only control transaction. */
+export async function sendServiceNotice(phone:string,message:string):Promise<import("./sms-centre").SmsOutcome>{
+ if(!staffSmsConfigured()||process.env.BLUE_SPARK_NOTICE_SMS_ENABLED!=="true")return {status:"rejected",reason:"Notice sending disabled."};
+ try{
+  const response=await fetch("https://sms.arkesel.com/api/v2/sms/send",{method:"POST",headers:{"api-key":process.env.BLUE_SPARK_ARKESEL_API_KEY!,"content-type":"application/json"},body:JSON.stringify({sender:process.env.BLUE_SPARK_ARKESEL_SENDER_ID,message,recipients:[phone]}),signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});
+  if([400,401,403,422,429].includes(response.status))return {status:"rejected",reason:"Gateway refused the request ("+response.status+")."};
+  if(!response.ok)return {status:"unknown",reason:"Gateway response uncertain. Check provider before retrying."};
+  const data=await response.json() as {status?:string;data?:{id?:unknown}};
+  if(data.status!=="success")return {status:"unknown",reason:"Acceptance not confirmed. Check provider."};
+  const id=typeof data.data?.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(data.data.id)?data.data.id:undefined;
+  return {status:"accepted",providerId:id};
+ }catch{return {status:"unknown",reason:"Network interrupted. Check provider before retrying."};}
+}
