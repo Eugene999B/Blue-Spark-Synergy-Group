@@ -1,3 +1,4 @@
+import {journalView,createJournal,decideJournal,type JournalLine} from "../../../../lib/control/journal";
 import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
 import {applicationDocument} from "../../../../lib/control/documents";
 import {configureSms,addLedgerAccount,recordExport} from "../../../../lib/control/engine";
@@ -81,7 +82,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       const viewer = { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
       const p=permissionsOf(state,staff);
-      return json({ ready, viewer, ...publicState(state, staff), report:reportFor(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
+      return json({ ready, viewer, ...publicState(state, staff), report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
     });
   } catch (error) { return fail(error); }
 }
@@ -259,6 +260,10 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(body.senderApproved===true&&!staffSmsConfigured())throw new Error("SMS credentials are not configured.");
         configureSms(state,staff.id,body.senderApproved===true);return json({ok:true});
       }
+      if(name==="accounting/journals"){
+       const draft=createJournal(state,staff,permissionsOf(state,staff),{branchId:String(body.branchId||""),date:String(body.date||""),reference:String(body.reference||""),description:String(body.description||""),lines:Array.isArray(body.lines)?body.lines as JournalLine[]:[]});return json({ok:true,id:draft.id});
+      }
+      if(name==="accounting/journals/decide"){decideJournal(state,staff,permissionsOf(state,staff),String(body.id||""),body.approve===true,String(body.reason||""));return json({ok:true});}
       if(name==="accounting/accounts"){addLedgerAccount(state,staff.id,{code:String(body.code||""),name:String(body.name||""),type:String(body.type||"")});return json({ok:true});}
       if(name==="exports"){
         const kind=String(body.kind||""),p=permissionsOf(state,staff);

@@ -3,7 +3,8 @@ import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react"
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
 import {WorkspaceShell,SettingsLinks} from "../../components/workspace-shell";
-import {Portfolio,Accounting,SmsCentre,ExportCentre,Documents,type Report,type SmsRow} from "./management";
+import {Portfolio,Accounting,SmsCentre,ExportCentre,Documents,JournalRegister,type Report,type SmsRow} from "./management";
+import type {JournalDraft} from "../../lib/control/journal";
 import type {LedgerAccount} from "../../lib/control/reporting";
 import type {Application} from "../../lib/control/engine";
 import {PERMISSIONS,blankProduct,productMatchesPolicy,type Permission,type PriceResult,type Product,type BusinessPolicy,type BusinessLimits} from "../../lib/control/engine";
@@ -14,15 +15,17 @@ type StaffRow={id:string;name:string;phone:string;roleId:string;branchId:string|
 type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustChangePassword:boolean};
 type InviteRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;issuedAt:number;expiresAt:number;status:string};
 type State={
-  report?:Report|null;ledgerAccounts?:LedgerAccount[];smsConfigured?:boolean;smsSenderApproved?:boolean;smsLog?:SmsRow[];applications?:Application[];
+  journalDrafts?:(JournalDraft&{createdByName?:string;decidedByName?:string})[];report?:Report|null;ledgerAccounts?:LedgerAccount[];smsConfigured?:boolean;smsSenderApproved?:boolean;smsLog?:SmsRow[];applications?:Application[];
   ready:boolean; setupAvailable?:boolean; adminRecoveryAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
   organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
+  {key:"account",title:"My account",icon:LockKeyhole},
+  {key:"journals",title:"Journal preparation",icon:FileText},
   {key:"settings",title:"Settings",icon:Settings2},
   {key:"finance",title:"Portfolio reports",icon:LayoutDashboard},
   {key:"accounting",title:"Accounting",icon:Wallet},
@@ -61,7 +64,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   const title=tabs.find(t=>t.key===tab)?.title||"Overview";
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
-  const allowed=tab==="finance"?finance:tab==="accounting"?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const allowed=tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
     {["organization","branches","business-policy","products","security"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
@@ -72,6 +75,8 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="overview"&&<Overview state={state} navigate={navigate}/>}
         {tab==="settings"&&<SettingsLinks permissions={state.viewer.permissions}/>}
         {tab==="finance"&&finance&&<Portfolio report={state.report}/>}
+        {tab==="account"&&<MyAccount state={state} onSaved={async()=>{await reload();setNotice("Password changed.");}}/>}
+        {tab==="journals"&&can("finance.read")&&<JournalRegister accounts={state.ledgerAccounts||[]} branches={state.branches} rows={state.journalDrafts||[]} viewer={state.viewer} onSubmit={async v=>{await call("accounting/journals",v);await reload();setNotice("Journal submitted for independent review.");}} onDecide={async v=>{await call("accounting/journals/decide",v);await reload();setNotice("Journal review recorded.");}}/>}
         {tab==="accounting"&&can("finance.read")&&<Accounting accounts={state.ledgerAccounts||[]} canManage={can("finance.reconcile")&&can("scope.all")} onSave={async value=>{await call("accounting/accounts",value);await reload();setNotice("Account created.");}}/>}
         {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
         {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer}/>}
@@ -225,7 +230,7 @@ const permissionGroups:{title:string;entries:[Permission,string][]}[]=[
  {title:"Institution administration",entries:[["organization.write","Manage company and business policy"],["branches.write","Manage branches"],["security.write","Manage security settings"],["roles.write","Create and edit roles"],["staff.write","Manage staff"],["scope.all","Access all branches"]]},
  {title:"Loan products & decisions",entries:[["products.propose","Propose loan products"],["products.approve","Approve products"],["lending.quote","Calculate loan quotes"],["lending.originate","Originate loan applications"],["lending.branch_review","Review branch applications"],["lending.head_office","Make Head Office decisions"]]},
  {title:"Customers",entries:[["customers.read","View customers"],["customers.write","Register and update customers"],["customers.support","Provide customer support"]]},
- {title:"Finance & oversight",entries:[["finance.read","View financial reports"],["finance.reconcile","Configure accounts and reconciliation"],["reports.branch","View branch reports"],["reports.all","View institution reports"],["audit.read","View audit history"]]},
+ {title:"Finance & oversight",entries:[["finance.read","View financial reports"],["finance.reconcile","Prepare accounts and journals"],["finance.review","Independently review journals"],["reports.branch","View branch reports"],["reports.all","View institution reports"],["audit.read","View audit history"]]},
  {title:"Future posting access (disabled)",entries:[["lending.disburse","Release loans"],["lending.collect","Collect payments"],["lending.reverse","Reverse transactions"],["lending.write_off","Write off loans"]]}
 ];
 function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
@@ -277,4 +282,9 @@ function AuditList({state}:{state:State}){
  const human=(a:string)=>names[a]||a.replace(/[._]/g," ").replace(/^./,c=>c.toUpperCase());
  const rows=state.audit.filter(a=>(category==="all"||a.action.startsWith(category+"."))&&(human(a.action)+" "+a.detail+" "+a.actorId).toLowerCase().includes(search.toLowerCase()));
  return <><div className="bs-section-head"><div><h2>Audit history</h2><p>Latest 500 recorded actions</p></div><a className="bs-secondary" href="/settings?tab=exports">Export CSV</a></div><div className="st-fields"><label>Search activity<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Action or detail"/></label><label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All activity</option>{[...new Set(state.audit.map(a=>a.action.split(".")[0]))].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="bs-activity">{rows.map((a,i)=><article className="bs-record" key={a.at+a.actorId+i}><span className="bs-activity-dot"/><div><h3>{human(a.action)}</h3><p>{a.detail}</p><small>{new Date(a.at).toLocaleString("en-GH",{timeZone:"Africa/Accra"})} · {state.staff.find(x=>x.id===a.actorId)?.name||"Recorded actor"}</small></div></article>)}</div>{!rows.length&&<p className="bs-empty">No matching activity.</p>}</>;
+}
+
+function MyAccount({state,onSaved}:{state:State;onSaved:()=>Promise<void>}){
+ const [currentPassword,setCurrent]=useState(""),[password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ return <><div className="bs-section-head"><div><h2>{state.viewer?.name}</h2><p>{state.roles.find(r=>r.id===state.viewer?.roleId)?.name||"Staff"}</p></div></div><form className="bs-invite-form" onSubmit={async e=>{e.preventDefault();setError("");if(password!==confirm){setError("Passwords must match.");return;}setBusy(true);try{await call("password",{currentPassword,password});setCurrent("");setPassword("");setConfirm("");await onSaved();}catch(e){setError(e instanceof Error?e.message:"Change failed.");}finally{setBusy(false);}}}><h3>Change password</h3><div className="st-fields"><label>Current password<input required type="password" autoComplete="current-password" value={currentPassword} onChange={e=>setCurrent(e.target.value)}/></label><label>New password<input required type="password" autoComplete="new-password" minLength={state.security.passwordMinLength} maxLength={200} value={password} onChange={e=>setPassword(e.target.value)}/></label><label>Confirm password<input required type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)}/></label></div>{error&&<p className="calc-error" role="alert">{error}</p>}<button className="st-primary" disabled={busy}>Change password</button></form></>;
 }

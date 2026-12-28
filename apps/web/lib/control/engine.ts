@@ -1,3 +1,4 @@
+import type {JournalDraft} from "./journal";
 import type {LedgerAccount,SmsPolicy} from "./reporting";
 /**
  * Institution control plane. Configures products, fees, penalties and roles.
@@ -7,7 +8,7 @@ export const PERMISSIONS = [
   "organization.write","security.write","branches.write","products.propose","products.approve",
   "roles.write","staff.write","staff.grant_admin","scope.all","lending.quote","lending.originate",
   "lending.branch_review","lending.head_office","lending.disburse","lending.collect","lending.reverse",
-  "lending.write_off","finance.read","finance.reconcile","reports.branch","reports.all","audit.read",
+  "lending.write_off","finance.read","finance.reconcile","finance.review","reports.branch","reports.all","audit.read",
   "customers.read","customers.write","customers.support"
 ] as const;
 export type Permission = typeof PERMISSIONS[number];
@@ -69,7 +70,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy;
+  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[];
 }
 export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
 export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
@@ -91,7 +92,7 @@ export function emptyState(): ControlState {
     branches: [],
     roles: [
       role("super", "Super Administrator", "Configures the institution and can appoint other administrators.", ALL),
-      role("head", "Head Office", "Final credit decisions, policy approval and institution reports.", ["products.approve","lending.head_office","lending.reverse","lending.write_off","reports.all","staff.write","branches.write","customers.read","audit.read","finance.read","scope.all"]),
+      role("head", "Head Office", "Final credit decisions, policy approval and institution reports.", ["products.approve","lending.head_office","lending.reverse","lending.write_off","reports.all","staff.write","branches.write","customers.read","audit.read","finance.read","finance.review","scope.all"]),
       role("manager", "Branch Manager", "Branch review, local staff and branch reports.", ["lending.branch_review","staff.write","customers.read","customers.write","reports.branch"]),
       role("credit", "Credit Officer", "Registers customers and proposes applications and products.", ["lending.originate","lending.quote","customers.read","customers.write","products.propose"]),
       role("accountant", "Accountant", "Reads the books and prepares reconciliation.", ["finance.read","finance.reconcile","reports.branch","audit.read"]),

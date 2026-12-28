@@ -1,7 +1,7 @@
 import type {ControlState,Permission,Staff} from "./engine";
 
 export const statusNames={draft:"Draft / returned",submitted:"Branch review",recommended:"Head Office review",approved:"Approved, not released",declined:"Declined",cancelled:"Cancelled before release"} as const;
-export const exportNames=["portfolio","applications","products","staff","audit","sms","accounts"] as const;
+export const exportNames=["portfolio","applications","products","staff","audit","sms","accounts","journals"] as const;
 export type ExportKind=typeof exportNames[number];
 export type LedgerAccount={id:string;code:string;name:string;type:"ASSET"|"LIABILITY"|"EQUITY"|"INCOME"|"EXPENSE";active:boolean};
 export type SmsPolicy={senderApproved:boolean};
@@ -30,7 +30,7 @@ export function canExport(kind:string,p:readonly string[],roleId:string):kind is
  case "staff":return p.includes("staff.write");
  case "audit":return p.includes("audit.read")&&p.includes("scope.all");
  case "sms":return roleId==="super";
- case "accounts":return p.includes("finance.read");
+ case "accounts":case "journals":return p.includes("finance.read");
  default:return false;
  }
 }
@@ -47,6 +47,7 @@ export function exportRows(state:ControlState,viewer:Staff,p:Permission[],kind:E
  case "staff":return [["Name","Role","Branch","Status"],...state.staff.filter(s=>scope(s.branchId)).map(s=>[s.name,state.roles.find(r=>r.id===s.roleId)?.name,state.branches.find(b=>b.id===s.branchId)?.name||"Head Office",s.status])];
  case "audit":if(viewer.branchId!==null)throw new Error("Institution-wide audit access required.");return [["Timestamp","Actor ID","Action","Detail"],...state.audit.map(a=>[a.at,a.actorId,a.action,a.detail])];
  case "sms":return [["Type","Masked mobile","Created","Expires","Status"],...smsRows(state).map(i=>[i.kind,i.phone,new Date(i.issuedAt).toISOString(),new Date(i.expiresAt).toISOString(),i.status])];
+ case "journals":return [["Reference","Date","Branch","Description","Status (unposted)","Account","Debit (pesewas)","Credit (pesewas)"],...(state.journalDrafts||[]).filter(j=>scope(j.branchId)).flatMap(j=>j.lines.map(l=>[j.reference,j.date,state.branches.find(b=>b.id===j.branchId)?.name,j.description,j.status,state.ledgerAccounts?.find(a=>a.id===l.accountId)?.code,l.debitPesewas,l.creditPesewas]))];
  case "accounts":return [["Code","Name","Account type","Active"],...(state.ledgerAccounts||[]).map(a=>[a.code,a.name,a.type,a.active])];
  }
 }

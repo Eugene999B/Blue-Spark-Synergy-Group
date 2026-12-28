@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {emptyState,addLedgerAccount,configureSms,type Staff,type Application,permissionsOf} from "../lib/control/engine.ts";
+import {createJournal,decideJournal,journalTotals,journalView} from "../lib/control/journal.ts";
 import {reportFor,exportRows,csv,canExport,smsRows} from "../lib/control/reporting.ts";
 const state=emptyState();
 const staff=(id:string,roleId:string,branchId:string|null):Staff=>({id,name:id,roleId,branchId,phone:"+233244000001",status:"active",passwordHash:"not-exported",failedAttempts:0,lockedUntil:null,mustChangePassword:false,createdBy:null});
@@ -25,3 +26,20 @@ assert.throws(()=>configureSms(state,accountant.id,true));configureSms(state,sup
 assert.equal(smsRows(state).length,0);
 assert.ok(!JSON.stringify(exportRows(state,superUser,permissionsOf(state,superUser),"staff")).includes("not-exported"));
 console.log("Scoped reports, export permissions, CSV formula protection, account validation and SMS administration passed.");
+
+
+addLedgerAccount(state,superUser.id,{code:"2000",name:"Payable",type:"LIABILITY"});
+const accounts=state.ledgerAccounts!;
+const draftInput={branchId:"one",date:"2026-12-28",reference:"JR-TEST",description:"Isolated journal test",lines:[{accountId:accounts[0].id,debitPesewas:125,creditPesewas:0},{accountId:accounts[1].id,debitPesewas:0,creditPesewas:125}]};
+assert.throws(()=>createJournal(state,accountant,permissionsOf(state,accountant),{...draftInput,branchId:"two"}));
+assert.throws(()=>createJournal(state,accountant,permissionsOf(state,accountant),{...draftInput,lines:[draftInput.lines[0],{...draftInput.lines[1],creditPesewas:124}]}));
+assert.throws(()=>createJournal(state,officer,permissionsOf(state,officer),draftInput));
+const journal=createJournal(state,accountant,permissionsOf(state,accountant),draftInput);
+assert.equal(journal.status,"pending");assert.deepEqual(journalTotals(journal.lines),{debit:125,credit:125});
+assert.throws(()=>createJournal(state,accountant,permissionsOf(state,accountant),draftInput));
+assert.throws(()=>decideJournal(state,accountant,permissionsOf(state,accountant),journal.id,true,""));
+assert.equal(journalView(state,officer,permissionsOf(state,officer)).length,0);
+decideJournal(state,superUser,permissionsOf(state,superUser),journal.id,true,"");assert.equal(journal.status,"reviewed");
+assert.equal(exportRows(state,accountant,permissionsOf(state,accountant),"journals").length,3);
+assert.throws(()=>decideJournal(state,superUser,permissionsOf(state,superUser),journal.id,true,""));
+console.log("Balanced journal validation, branch isolation, maker-checker review and journal exports passed.");
