@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import { staffSmsConfigured, sendStaffLink } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
-import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
+import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
 import { isIP } from "node:net";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
@@ -74,7 +74,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       const staff = await sessionStaff(state);
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
-      if (!staff) return json({ ready, setupAvailable: !ready && setupConfigured(), viewer: null });
+      if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
       const viewer = { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
       return json({ ready, viewer, ...publicState(state, staff), smsEnabled: staffSmsConfigured() });
@@ -88,6 +88,27 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   const name = path.join("/");
   try {
     const body = await readBody(request);
+    if(name==="admin-recovery"){
+      limit("admin-recovery-source:"+clientSource(request));
+      // No SMS or identity provider is used; the secret is independently generated with 256 bits of entropy.
+      const configured=adminRecoveryEnvironment(process.env,Date.now());
+      const rejected=()=>json({error:"Recovery code is invalid, expired or already used."},403);
+      if(!configured)return rejected();
+      const code=String(body.code||"").trim().toLowerCase(),password=String(body.password||"");
+      let phone:string;try{phone=normalizePhone(String(body.phone||""));}catch{return rejected();}
+      if(!/^[a-f0-9]{64}$/.test(code))return rejected();
+      const expected=createHash("sha256").update(configured.token).digest(),provided=createHash("sha256").update(code).digest();
+      if(!timingSafeEqual(expected,provided)||phone!==configured.phone)return rejected();
+      if(password.length>200||password!==String(body.confirmPassword||"")||password.toLowerCase()===code)return json({error:"Enter a new permanent password and matching confirmation."},400);
+      const digest=expected.toString("hex");
+      const passwordHash=await hashPassword(password);
+      return await locked(state=>{
+        if(Date.now()>=configured.expiresAt||!emergencyAdminAvailable(state,phone,digest))return rejected();
+        const staff=recoverAdministrator(state,phone,digest,password,passwordHash);
+        const session=seal(staff,state.security.sessionMinutes,false);
+        return json({ok:true},200,cookie(session,state.security.sessionMinutes));
+      });
+    }
     if (name === "setup") {
       if(!setupConfigured())return json({error:"Administrator setup is not authorized."},403);
       limit("setup:" + clientSource(request));

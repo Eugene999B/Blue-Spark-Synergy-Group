@@ -68,7 +68,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[];
+  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[];
 }
 export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
 export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
@@ -99,7 +99,7 @@ export function emptyState(): ControlState {
       role("auditor", "Auditor", "Read-only evidence across branches.", ["audit.read","finance.read","reports.all","customers.read","scope.all"]),
       role("support", "Customer Support", "Profile and notice support. No credit approval.", ["customers.read","customers.support"])
     ],
-    staff: [], products: [], businessPolicies: [], customers: [], applications: [], audit: [], invites: [], recoveries: []
+    staff: [], products: [], businessPolicies: [], customers: [], applications: [], audit: [], invites: [], recoveries: [], usedAdminRecoveryHashes: []
   };
 }
 
@@ -593,6 +593,27 @@ export function setupAllowedForEnvironment(env:Record<string,string|undefined>):
   let privateDatabase=false;try{privateDatabase=new URL(env.BLUE_SPARK_DATABASE_URL||"").hostname.endsWith(".railway.internal");}catch{/* No private database configured. */}
   const staff=env.RAILWAY_SERVICE_NAME==="blue-spark-staff"&&privateDatabase&&Buffer.from(env.BLUE_SPARK_CONTROL_KEY||"","base64").length===32;
   return (local||staff)&&/^[a-f0-9]{64}$/.test(env.BLUE_SPARK_SETUP_TOKEN||"")&&!!env.BLUE_SPARK_SETUP_PHONE;
+}
+/** Emergency owner recovery is only enabled by a new deployment secret, for a bounded time. */
+export function adminRecoveryEnvironment(env:Record<string,string|undefined>,now:number):{phone:string;token:string;expiresAt:number}|null{
+  let privateDatabase=false;
+  try{privateDatabase=new URL(env.BLUE_SPARK_DATABASE_URL||"").hostname.endsWith(".railway.internal");}catch{return null;}
+  if(env.RAILWAY_SERVICE_NAME!=="blue-spark-staff"||!privateDatabase||Buffer.from(env.BLUE_SPARK_CONTROL_KEY||"","base64").length!==32)return null;
+  const token=env.BLUE_SPARK_ADMIN_RECOVERY_TOKEN||"",expiresAt=Number(env.BLUE_SPARK_ADMIN_RECOVERY_EXPIRES_AT||"");
+  if(!/^[a-f0-9]{64}$/.test(token)||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt-now>4*60*60_000)return null;
+  try{return {token,expiresAt,phone:normalizePhone(env.BLUE_SPARK_ADMIN_RECOVERY_PHONE||"")};}catch{return null;}
+}
+export function emergencyAdminAvailable(state:ControlState,phone:string,tokenHash:string):boolean{
+  return /^[a-f0-9]{64}$/.test(tokenHash)&&!state.usedAdminRecoveryHashes.includes(tokenHash)&&state.staff.some(s=>s.phone===phone&&s.roleId==="super"&&s.status==="active"&&s.branchId===null);
+}
+export function recoverAdministrator(state:ControlState,phone:string,tokenHash:string,password:string,passwordHash:string):Staff{
+  if(!emergencyAdminAvailable(state,phone,tokenHash))throw new Error("Recovery code is invalid, expired or already used.");
+  const staff=state.staff.find(s=>s.phone===phone)!;
+  changePassword(state,staff.id,password,passwordHash);
+  state.usedAdminRecoveryHashes.push(tokenHash);
+  for(const r of state.recoveries)if(r.staffId===staff.id&&["sent","sending"].includes(r.status)){r.status="revoked";r.tokenHash="";}
+  audit(state,staff.id,"staff.admin_recovery","One-time Railway administrator recovery completed; previous sessions revoked.");
+  return staff;
 }
 export const INVITE_LIFETIME_MS = 4 * 60 * 60_000;
 export const RECOVERY_LIFETIME_MS = 15 * 60_000;

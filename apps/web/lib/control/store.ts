@@ -106,6 +106,7 @@ function normalize(parsed: ControlState): ControlState {
     ...base, ...parsed,
     security: { ...base.security, ...parsed.security, mfaRequiredForStaff: false },
     businessPolicies: parsed.businessPolicies || [],
+    usedAdminRecoveryHashes: parsed.usedAdminRecoveryHashes || [],
     customers: parsed.customers || [],
     applications: parsed.applications || [],
     audit: parsed.audit || [],

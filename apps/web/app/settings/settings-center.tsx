@@ -10,7 +10,7 @@ type StaffRow={id:string;name:string;phone:string;roleId:string;branchId:string|
 type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustChangePassword:boolean};
 type InviteRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;issuedAt:number;expiresAt:number;status:string};
 type State={
-  ready:boolean; setupAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
+  ready:boolean; setupAvailable?:boolean; adminRecoveryAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
   organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
@@ -45,7 +45,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   const can=(permission:Permission)=>!!state?.viewer?.permissions.includes(permission);
   const visible=tabs.filter(item=>!item.need||can(item.need)||(item.key==="products"&&can("products.approve"))||(item.key==="business-policy"&&can("products.approve")&&can("scope.all"))||(item.key==="audit"&&can("audit.read")));
   if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading settings…"}</p></main>;
-  if(!state.viewer)return !state.ready&&state.setupAvailable?<SetupGate onDone={reload}/>:<Gate onDone={reload}/>;
+  if(!state.viewer)return !state.ready&&state.setupAvailable?<SetupGate onDone={reload}/>:<Gate onDone={reload} adminRecoveryAvailable={state.adminRecoveryAvailable===true}/>;
   if(state.viewer.mustChangePassword)return <PasswordGate onDone={reload}/>;
   return <main className="bs-workspace">
     <aside className="bs-side">
@@ -79,16 +79,18 @@ function SetupGate({onDone}:{onDone:()=>Promise<unknown>}){
  {([["name","Full name","text"],["phone","Owner mobile number","tel"],["setupToken","One-time setup token","password"],["password","New password","password"],["confirm","Confirm password","password"]] as const).map(([key,label,type])=><label key={key}>{label}<input required type={type} autoComplete={key==="password"||key==="confirm"?"new-password":"off"} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
  {error&&<p role="alert" className="calc-error">{error}</p>}<button className="st-primary" disabled={busy}>{busy?"Setting up…":"Create first administrator"}</button></form></div></section></main>;
 }
-function Gate({onDone}:{onDone:()=>Promise<unknown>}){
-  const [form,setForm]=useState({phone:"",password:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);
-  async function submit(event:FormEvent){event.preventDefault();setError("");setBusy(true);try{await call("login",form);await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}finally{setBusy(false);}}
+function Gate({onDone,adminRecoveryAvailable}:{onDone:()=>Promise<unknown>;adminRecoveryAvailable:boolean}){
+  const [form,setForm]=useState({phone:"",password:"",code:"",confirmPassword:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [recovery,setRecovery]=useState(false);
+  async function submit(event:FormEvent){event.preventDefault();setError("");setBusy(true);try{await call(recovery?"admin-recovery":"login",recovery?form:{phone:form.phone,password:form.password});await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}finally{setBusy(false);}}
   return <main className="bs-auth-page"><aside className="bs-auth-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><div><ShieldCheck size={32}/><h2>Staff workspace</h2><p>Blue Spark Synergy Group</p></div></aside>
-    <section className="bs-auth-content"><div className="bs-auth-panel"><a className="bs-auth-back" href="https://blue-spark-web-production.up.railway.app/">← Home</a><h1>Staff sign in</h1><form className="bs-auth-form" onSubmit={submit}>
+    <section className="bs-auth-content"><div className="bs-auth-panel"><a className="bs-auth-back" href="https://blue-spark-web-production.up.railway.app/">← Home</a><h1>{recovery?"Recover administrator access":"Staff sign in"}</h1><form className="bs-auth-form" onSubmit={submit}>
       <label>Mobile number<input required type="tel" inputMode="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} autoComplete="username" placeholder="05X XXX XXXX"/></label>
-      <label>Password<input required type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete="current-password"/></label>
-      <a className="bs-forgot" href="/staff/recovery">Forgot password?</a>{error&&<p role="alert" className="calc-error">{error}</p>}
-      <button type="submit" disabled={busy} className="st-primary">{busy?"Signing in…":"Sign in"}<ArrowRight size={18}/></button>
-    </form><p className="bs-help">New staff use the invitation sent to their phone.</p><a className="bs-auth-back" href="https://blue-spark-customer-production.up.railway.app/">Customer portal</a></div></section></main>;
+      {recovery&&<label>One-time recovery code<input required type="password" autoComplete="off" value={form.code} onChange={e=>setForm({...form,code:e.target.value})}/></label>}
+      <label>{recovery?"New permanent password":"Password"}<input required type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete={recovery?"new-password":"current-password"}/></label>
+      {recovery&&<label>Confirm new password<input required type="password" autoComplete="new-password" value={form.confirmPassword} onChange={e=>setForm({...form,confirmPassword:e.target.value})}/></label>}
+      {!recovery&&<a className="bs-forgot" href="/staff/recovery">Forgot password?</a>}{error&&<p role="alert" className="calc-error">{error}</p>}
+      <button type="submit" disabled={busy} className="st-primary">{busy?"Please wait…":recovery?"Reset password and sign in":"Sign in"}<ArrowRight size={18}/></button>
+    </form>{adminRecoveryAvailable&&<button className="bs-forgot" type="button" onClick={()=>{setRecovery(!recovery);setError("");setForm({...form,password:"",code:"",confirmPassword:""});}}>{recovery?"Back to sign in":"Use one-time administrator recovery code"}</button>}<p className="bs-help">New staff use the invitation sent to their phone.</p><a className="bs-auth-back" href="https://blue-spark-customer-production.up.railway.app/">Customer portal</a></div></section></main>;
 }
 function PasswordGate({onDone}:{onDone:()=>Promise<unknown>}){
   const [password,setPassword]=useState("");const [error,setError]=useState("");

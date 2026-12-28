@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  addFirstAdministrator, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, type BusinessLimits, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
+  addFirstAdministrator, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, type BusinessLimits, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
   publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
@@ -157,3 +157,23 @@ assert.throws(()=>saveApplication(state,officer.id,inputLoan,flatContract),/outs
 assert.equal(application.businessPolicyVersion,1);assert.equal(application.policy?.annualRatePercent,"24");assert.equal(application.repaymentPesewas,106000);
 assert.equal(blankProduct("",tighter).maxInstallmentToIncomeBps,3000);
 console.log("Business policy maker-checker, institution ceilings, versioned contract snapshot and no default interest passed.");
+
+const recoveryNow=Date.now(),recoveryDigest="f".repeat(64);
+const emergencyEnv={RAILWAY_SERVICE_NAME:"blue-spark-staff",BLUE_SPARK_DATABASE_URL:"postgresql://db.railway.internal:5432/db",BLUE_SPARK_CONTROL_KEY:Buffer.alloc(32).toString("base64"),BLUE_SPARK_ADMIN_RECOVERY_TOKEN:"c".repeat(64),BLUE_SPARK_ADMIN_RECOVERY_PHONE:admin.phone,BLUE_SPARK_ADMIN_RECOVERY_EXPIRES_AT:String(recoveryNow+60_000)};
+assert.equal(adminRecoveryEnvironment(emergencyEnv,recoveryNow)?.phone,admin.phone);
+assert.equal(adminRecoveryEnvironment({...emergencyEnv,RAILWAY_SERVICE_NAME:"blue-spark-web"},recoveryNow),null);
+assert.equal(adminRecoveryEnvironment({...emergencyEnv,BLUE_SPARK_ADMIN_RECOVERY_TOKEN:"anything"},recoveryNow),null);
+assert.equal(adminRecoveryEnvironment(emergencyEnv,recoveryNow+60_000),null);
+assert.equal(adminRecoveryEnvironment({...emergencyEnv,BLUE_SPARK_ADMIN_RECOVERY_EXPIRES_AT:String(recoveryNow+5*60*60_000)},recoveryNow),null);
+assert.equal(emergencyAdminAvailable(state,officer.phone,recoveryDigest),false);
+assert.equal(emergencyAdminAvailable(state,second.phone,recoveryDigest),false);
+assert.equal(emergencyAdminAvailable(state,admin.phone,recoveryDigest),true);
+assert.throws(()=>recoverAdministrator(state,admin.phone,recoveryDigest,"short","hash"),/password/i);
+assert.equal(emergencyAdminAvailable(state,admin.phone,recoveryDigest),true);
+const versionBefore=admin.sessionVersion;
+const recovered=recoverAdministrator(state,admin.phone,recoveryDigest,"Permanent-Password-77","new-permanent-hash");
+assert.equal(recovered.passwordHash,"new-permanent-hash");assert.notEqual(recovered.sessionVersion,versionBefore);assert.equal(recovered.mustChangePassword,false);
+assert.equal(emergencyAdminAvailable(state,admin.phone,recoveryDigest),false);
+assert.throws(()=>recoverAdministrator(state,admin.phone,recoveryDigest,"Another-Password-88","other-hash"),/invalid, expired or already used/);
+assert.ok(!JSON.stringify(publicState(state,admin)).includes(recoveryDigest));
+console.log("Administrator emergency recovery: role restriction, time bound, permanent password, one-time consumption, invalidation passed.");
