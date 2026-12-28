@@ -2,7 +2,7 @@
 import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
-import {PERMISSIONS,blankProduct,type Permission,type PriceResult,type Product} from "../../lib/control/engine";
+import {PERMISSIONS,blankProduct,productMatchesPolicy,type Permission,type PriceResult,type Product,type BusinessPolicy,type BusinessLimits} from "../../lib/control/engine";
 
 type Role={id:string;name:string;system:boolean;description:string;permissions:Permission[]};
 type Branch={id:string;code:string;name:string;active:boolean};
@@ -13,14 +13,15 @@ type State={
   ready:boolean; setupAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
   organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
-  branches:Branch[]; roles:Role[]; products:Product[]; staff:StaffRow[]; invites:InviteRow[];
+  branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="overview"|"organization"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
   {key:"overview",title:"Overview",icon:Settings2},
   {key:"organization",title:"Company",icon:Building2,need:"organization.write"},
   {key:"branches",title:"Branches",icon:Building2,need:"branches.write"},
+  {key:"business-policy",title:"Business policy",icon:SlidersHorizontal,need:"organization.write"},
   {key:"products",title:"Loan products",icon:Wallet,need:"products.propose"},
   {key:"roles",title:"Roles",icon:ShieldCheck,need:"roles.write"},
   {key:"staff",title:"Staff & admins",icon:Users,need:"staff.grant_admin"},
@@ -42,7 +43,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   async function reload(){const next=await call("state");setState(next);return next as State;}
   useEffect(()=>{reload().catch(e=>setError(e.message));},[]);
   const can=(permission:Permission)=>!!state?.viewer?.permissions.includes(permission);
-  const visible=tabs.filter(item=>!item.need||can(item.need)||(item.key==="products"&&can("products.approve"))||(item.key==="audit"&&can("audit.read")));
+  const visible=tabs.filter(item=>!item.need||can(item.need)||(item.key==="products"&&can("products.approve"))||(item.key==="business-policy"&&can("products.approve")&&can("scope.all"))||(item.key==="audit"&&can("audit.read")));
   if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading settings…"}</p></main>;
   if(!state.viewer)return !state.ready&&state.setupAvailable?<SetupGate onDone={reload}/>:<Gate onDone={reload}/>;
   if(state.viewer.mustChangePassword)return <PasswordGate onDone={reload}/>;
@@ -62,6 +63,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="overview"&&<Overview state={state} navigate={setTab}/>}
         {tab==="organization"&&can("organization.write")&&<OrganizationForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="branches"&&can("branches.write")&&<BranchForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
+        {tab==="business-policy"&&(can("organization.write")||can("products.approve")&&can("scope.all"))&&<BusinessPolicyForm state={state} canPropose={can("organization.write")&&can("scope.all")} canApprove={can("products.approve")&&can("scope.all")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="products"&&(can("products.propose")||can("products.approve"))&&<ProductForm state={state} canPropose={can("products.propose")} canApprove={can("products.approve")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="roles"&&can("roles.write")&&<RoleForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="staff"&&can("staff.grant_admin")&&<StaffForm state={state} canGrantAdmin={can("staff.grant_admin")} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
@@ -125,12 +127,39 @@ function BranchForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Pro
       <button className="st-primary" type="submit"><Plus size={16}/> Add branch</button>
     </form></div>;
 }
+const policyGroups:{title:string;fields:{key:keyof BusinessLimits;label:string;unit:"money"|"bps"|"rate"|"integer"}[]}[]=[
+ {title:"Loan limits",fields:[{key:"minPrincipalPesewas",label:"Minimum loan (GHS)",unit:"money"},{key:"maxPrincipalPesewas",label:"Maximum loan (GHS)",unit:"money"},{key:"minTermMonths",label:"Minimum term (months)",unit:"integer"},{key:"maxTermMonths",label:"Maximum term (months)",unit:"integer"},{key:"maxBranchApprovalPesewas",label:"Branch approval ceiling (GHS)",unit:"money"},{key:"maxInstallmentToIncomeBps",label:"Maximum monthly repayment / income (%)",unit:"bps"},{key:"minGuarantors",label:"Minimum guarantors",unit:"integer"},{key:"maxGuarantors",label:"Maximum guarantors",unit:"integer"}]},
+ {title:"Pricing ceilings",fields:[{key:"maxAnnualRatePercent",label:"Annual interest (%)",unit:"rate"},{key:"maxTermRatePercent",label:"Whole-term interest (%)",unit:"rate"},{key:"maxProcessingFeePesewas",label:"Fixed processing fee (GHS)",unit:"money"},{key:"maxProcessingFeeBps",label:"Percentage processing fee (%)",unit:"bps"},{key:"maxCollateralPesewas",label:"Fixed collateral (GHS)",unit:"money"},{key:"maxCollateralBps",label:"Percentage collateral (%)",unit:"bps"}]},
+ {title:"Late payments",fields:[{key:"maxLateAnnualRatePercent",label:"Annual late charge (%)",unit:"rate"},{key:"minGraceDays",label:"Minimum grace days",unit:"integer"},{key:"maxGraceDays",label:"Maximum grace days",unit:"integer"}]}
+];
+function policyFields(policy?:BusinessLimits):Record<string,string>{
+ return Object.fromEntries(policyGroups.flatMap(g=>g.fields).map(f=>[f.key,policy?String(f.unit==="money"||f.unit==="bps"?Number(policy[f.key])/100:policy[f.key]):""]));
+}
+function BusinessPolicyForm({state,canPropose,canApprove,onSaved,onError}:{state:State;canPropose:boolean;canApprove:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
+ const policies=state.businessPolicies||[],active=policies.find(p=>p.status==="approved"),pending=policies.find(p=>p.status==="pending");
+ const [values,setValues]=useState<Record<string,string>>(()=>policyFields(active)),[busy,setBusy]=useState(false);
+ const fields=policyGroups.flatMap(g=>g.fields);
+ async function propose(event:FormEvent){event.preventDefault();setBusy(true);try{
+  const limits=Object.fromEntries(fields.map(f=>{const value=values[f.key]?.trim();if(!value)throw Error("Enter every policy value, including zero where intended.");
+    if(f.unit==="rate")return [f.key,value];
+    if(f.unit==="money"||f.unit==="bps"){if(!/^\\d+(\\.\\d{1,2})?$/.test(value))throw Error("Enter no more than two decimal places.");const [whole,frac=""]=value.split(".");return [f.key,Number(whole)*100+Number(frac.padEnd(2,"0"))];}const n=Number(value);if(!Number.isInteger(n))throw Error("Enter whole numbers for counts and days.");return [f.key,n];}));
+  await call("business-policy/propose",{limits});await onSaved("Policy submitted for independent approval.");
+ }catch(e){onError(e instanceof Error?e.message:"Could not submit policy");}finally{setBusy(false);}}
+ async function decide(approve:boolean){if(!pending)return;setBusy(true);try{await call("business-policy/decide",{id:pending.id,approve});await onSaved(approve?"Institution policy approved. New loan files must comply.":"Policy proposal declined.");}catch(e){onError(e instanceof Error?e.message:"Policy decision failed");}finally{setBusy(false);}}
+ function summary(policy:BusinessPolicy){const values=policyFields(policy);return <div className="st-readiness">{fields.map(f=><div key={f.key}><strong>{f.label}</strong><span>{values[f.key]}</span></div>)}</div>;}
+ return <div><h2>Institution-wide lending policy</h2><p className="bs-help">Applies to every branch and new loan file. Existing submitted contracts keep their original policy. Products outside new limits must be revised.</p>
+ {active?<details className="bs-record" open={!pending}><summary>Active policy · Version {active.version}</summary>{summary(active)}</details>:<p className="st-safe">No approved policy. New product pricing and loan submissions are blocked until approval.</p>}
+ {pending&&<section className="bs-record"><h3>Pending policy · Version {pending.version}</h3>{summary(pending)}{canApprove&&pending.proposedBy!==state.viewer?.id?<div className="bs-record-actions"><button className="st-primary" disabled={busy} onClick={()=>decide(true)}>Approve policy</button><button disabled={busy} onClick={()=>decide(false)}>Decline</button></div>:<p className="bs-help">Waiting for a different authorized officer.</p>}</section>}
+ {canPropose&&!pending&&<form onSubmit={propose}><h3>{active?"Propose revised policy":"Set first business policy"}</h3>{policyGroups.map(g=><fieldset className="st-fields" key={g.title}><legend>{g.title}</legend>{g.fields.map(f=><label key={f.key}><span>{f.label}</span><input required type="number" min="0" step={f.unit==="integer"?"1":f.unit==="rate"?"0.0001":"0.01"} value={values[f.key]||""} onChange={e=>setValues({...values,[f.key]:e.target.value})}/></label>)}</fieldset>)}<button className="st-primary" disabled={busy} type="submit">Submit policy for approval</button></form>}
+ {policies.some(p=>p.status==="retired"||p.status==="declined")&&<details><summary>Policy history</summary>{policies.filter(p=>p.status==="retired"||p.status==="declined").slice().reverse().map(p=><details key={p.id}><summary>Version {p.version} · {p.status}</summary>{summary(p)}</details>)}</details>}</div>
+}
 function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;canPropose:boolean;canApprove:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
- const [product,setProduct]=useState<Product>(blankProduct());const [sample,setSample]=useState({principal:"1000",term:"3",income:"2500"});const [step,setStep]=useState(0);const [preview,setPreview]=useState<PriceResult|null>(null);const [reviewId,setReviewId]=useState("");const [busy,setBusy]=useState(false);
+ const activePolicy=(state.businessPolicies||[]).find(p=>p.status==="approved");
+ const [product,setProduct]=useState<Product>(()=>blankProduct("",activePolicy));const [sample,setSample]=useState({principal:"",term:"",income:""});const [step,setStep]=useState(0);const [preview,setPreview]=useState<PriceResult|null>(null);const [reviewId,setReviewId]=useState("");const [busy,setBusy]=useState(false);
  const set=<K extends keyof Product>(key:K,value:Product[K])=>{setProduct(current=>({...current,[key]:value}));setPreview(null);};
  useEffect(()=>{setPreview(null);},[product,sample]);
  const getPreview=async(p:Product,principal:number,term:number,income:number)=>{setBusy(true);setPreview(null);try{setPreview(await call("products/preview",{product:p,principalPesewas:principal,termMonths:term,incomePesewas:income}));}catch(e){onError(e instanceof Error?e.message:"Pricing unavailable");}finally{setBusy(false);}};
- return <div><h2>Loan products</h2>{canPropose&&<form onSubmit={async event=>{event.preventDefault();if(step!==3||!preview)return;try{await call("products",{product});await onSaved("Draft saved. Submit it for independent approval.");setPreview(null);setStep(0);}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
+ return <div><h2>Loan products</h2>{!activePolicy&&<p className="st-safe">Set and approve the institution business policy before creating or pricing a product.</p>}{activePolicy&&<p className="bs-help">Institution policy v{activePolicy.version} applies. Enter the product’s own rates and fees within those limits.</p>}{canPropose&&activePolicy&&<form onSubmit={async event=>{event.preventDefault();if(step!==3||!preview)return;try{await call("products",{product});await onSaved("Draft saved. Submit it for independent approval.");setPreview(null);setStep(0);setProduct(blankProduct("",activePolicy));}catch(e){onError(e instanceof Error?e.message:"Could not save product");}}}>
  <div className="bs-wizard" aria-label="Product setup">{["Price","Approval","Servicing","Preview"].map((label,i)=><button key={label} type="button" aria-current={i===step?"step":undefined} onClick={()=>{setStep(i);setReviewId("");setPreview(null);}}>{label}</button>)}</div>
  {step===0&&<div className="st-fields">
          <label><span>Code</span><input value={product.code} onChange={e=>set("code",e.target.value.toUpperCase())}/></label>
@@ -160,15 +189,15 @@ function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;
  <label><span>Partial repayments</span><select value={String(product.allowPartial)} onChange={e=>set("allowPartial",e.target.value==="true")}><option value="true">Allowed by policy</option><option value="false">Not allowed</option></select></label>
  <label><span>Top-up</span><select value={String(product.allowTopUp)} onChange={e=>set("allowTopUp",e.target.value==="true")}><option value="true">Allowed by policy</option><option value="false">Not allowed</option></select></label>
  <label><span>Refinance</span><select value={String(product.allowRefinance)} onChange={e=>set("allowRefinance",e.target.value==="true")}><option value="true">Allowed by policy</option><option value="false">Not allowed</option></select></label></div>}
- {step===3&&<><div className="st-fields">        <label><span>Sample principal GHS</span><input value={sample.principal} onChange={e=>setSample({...sample,principal:e.target.value})}/></label>
-        <label><span>Sample months</span><input value={sample.term} onChange={e=>setSample({...sample,term:e.target.value})}/></label>
-        <label><span>Sample monthly income GHS</span><input value={sample.income} onChange={e=>setSample({...sample,income:e.target.value})}/></label></div><button type="button" className="st-primary" disabled={busy} onClick={()=>{setReviewId("");void getPreview(product,Math.round(Number(sample.principal)*100),Number(sample.term),Math.round(Number(sample.income)*100));}}>{busy?"Calculating…":"Calculate preview"}</button>{preview&&!reviewId&&<PriceSummary preview={preview}/>}<p className="bs-help">Late charge applies to unpaid instalments after the grace period. No money is posted.</p></>}
+ {step===3&&<><div className="st-fields">        <label><span>Preview principal GHS</span><input value={sample.principal} onChange={e=>setSample({...sample,principal:e.target.value})}/></label>
+        <label><span>Preview months</span><input value={sample.term} onChange={e=>setSample({...sample,term:e.target.value})}/></label>
+        <label><span>Preview monthly income GHS (optional)</span><input value={sample.income} onChange={e=>setSample({...sample,income:e.target.value})}/></label></div><button type="button" className="st-primary" disabled={busy} onClick={()=>{setReviewId("");void getPreview(product,Math.round(Number(sample.principal)*100),Number(sample.term),Math.round(Number(sample.income)*100));}}>{busy?"Calculating…":"Calculate preview"}</button>{preview&&!reviewId&&<PriceSummary preview={preview}/>}<p className="bs-help">Late charge applies to unpaid instalments after the grace period. No money is posted.</p></>}
  <div className="bs-wizard-actions">{step>0&&<button type="button" onClick={()=>setStep(step-1)}>Back</button>}{step<3?<button type="button" className="st-primary" onClick={()=>setStep(step+1)}>Next <ArrowRight size={16}/></button>:<button className="st-primary" type="submit" disabled={!preview||!!reviewId}>Save draft</button>}</div>
  </form>}
- <div className="bs-records">{state.products.map(item=><article key={item.id} className="bs-record"><div><h3>{item.name}</h3><p>{item.code} · v{item.version} · {item.annualRatePercent}% {item.rateBasis==="FOR_THE_TERM"?"for term":"per year"}</p><span className="bs-status">{item.status==="approved"&&!item.pricingVerified?"Revalidation required":item.status}</span></div><div className="bs-record-actions">
+ <div className="bs-records">{state.products.map(item=><article key={item.id} className="bs-record"><div><h3>{item.name}</h3><p>{item.code} · v{item.version} · {item.annualRatePercent}% {item.rateBasis==="FOR_THE_TERM"?"for term":"per year"}</p><span className="bs-status">{item.status==="approved"&&!productMatchesPolicy(item,activePolicy)?"Outside current policy":item.status==="approved"&&!item.pricingVerified?"Revalidation required":item.status}</span></div><div className="bs-record-actions">
  {canPropose&&<button type="button" onClick={()=>{setProduct({...item,riskPremiumBps:0,rateBasis:item.rateBasis||"ANNUAL"});setStep(0);setReviewId("");}}>Revise product</button>}
  {item.status==="draft"&&canPropose&&<button type="button" className="st-primary" onClick={async()=>{try{await call("products/submit",{id:item.id});await onSaved("Submitted for approval.");}catch(e){onError(e instanceof Error?e.message:"Submit failed");}}}>Submit</button>}
- {item.status==="pending"&&canApprove&&<><button type="button" disabled={busy} onClick={()=>{setReviewId(item.id);void getPreview(item,item.minPrincipalPesewas,item.minTermMonths,0);}}>Review pricing</button><button className="st-primary" type="button" disabled={reviewId!==item.id||!preview||busy} onClick={async()=>{setBusy(true);try{await call("products/decide",{id:item.id,approve:true});await onSaved("Product validated and approved.");setReviewId("");setPreview(null);}catch(e){onError(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}}}>Approve</button><button type="button" onClick={async()=>{try{await call("products/decide",{id:item.id,approve:false});await onSaved("Returned to draft.");}catch(e){onError(e instanceof Error?e.message:"Request failed");}}}>Return</button></>}</div>
+ {item.status==="pending"&&canApprove&&<><button type="button" disabled={busy} onClick={()=>{setReviewId(item.id);void getPreview(item,item.minPrincipalPesewas,item.minTermMonths,0);}}>Review pricing</button><button className="st-primary" type="button" disabled={reviewId!==item.id||!preview||busy||!productMatchesPolicy(item,activePolicy)} onClick={async()=>{setBusy(true);try{await call("products/decide",{id:item.id,approve:true});await onSaved("Product validated and approved.");setReviewId("");setPreview(null);}catch(e){onError(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}}}>Approve</button><button type="button" onClick={async()=>{try{await call("products/decide",{id:item.id,approve:false});await onSaved("Returned to draft.");}catch(e){onError(e instanceof Error?e.message:"Request failed");}}}>Return</button></>}</div>
  {reviewId===item.id&&preview&&<PriceSummary preview={preview}/>}</article>)}{!state.products.length&&<p className="bs-help">No products yet. Create the first product and request independent approval.</p>}</div></div>;
 }
 function PriceSummary({preview}:{preview:PriceResult}){return <div><div className="st-readiness">{[["Cash customer receives",money(preview.netBeforeOldLoanPesewas)],["Total repayment",money(preview.repaymentPesewas)],["Interest",money(preview.interestPesewas)],["Processing fee",money(preview.processingFeePesewas)],["Collateral held",money(preview.collateralPesewas)],["Total interest and fees",money(preview.totalCostPesewas)],["Maximum instalment",money(preview.instalmentPesewas)],["Illustrative annualised financing cost",preview.effectiveRateBasis&&preview.effectiveAnnualRatePercent!==null?preview.effectiveAnnualRatePercent+"%":"Not available"]].map(([label,value])=><div key={label}><strong>{label}</strong><span>{value}</span></div>)}</div><p className="bs-help">Not a regulated APR. Refundable collateral is excluded from financing cost; return is subject to settlement. {preview.instalments} instalments. {preview.approvalChain.join(" → ")}</p>{!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}</div>;}

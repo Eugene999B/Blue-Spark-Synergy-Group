@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import { staffSmsConfigured, sendStaffLink } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
-import { createCustomer, cancelApplication, setupAllowedForEnvironment, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput } from "../../../../lib/control/engine";
+import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
 import { isIP } from "node:net";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
@@ -191,13 +191,13 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     // Network pricing is deliberately outside the institution write lock.
     // Reauthorize and compare the priced version before committing.
     if(name==="products/preview"){
-      const staff=await readControl(async state=>{const viewer=await actor(state);if(!permissionsOf(state,viewer).some(p=>["products.propose","products.approve","lending.quote","lending.originate"].includes(p)))throw new Error("Not authorized");return viewer;});
+      const staff=await readControl(async state=>{const viewer=await actor(state);if(!permissionsOf(state,viewer).some(p=>["products.propose","products.approve","lending.quote","lending.originate"].includes(p)))throw new Error("Not authorized");assertProductPolicy(state,body.product as Product);return viewer;});
       limit("pricing:"+staff.id);const product=body.product as Product;const principal=Number(body.principalPesewas),term=Number(body.termMonths),income=Number(body.incomePesewas||0);
       return json(priceProduct(product,principal,term,income,await canonicalContract(product,principal,term)));
     }
     if(name==="products/decide"){
       const id=String(body.id||""),approve=body.approve===true;
-      const checked=await readControl(async state=>{const staff=await actor(state);const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id)throw new Error("Independent product approver required.");return {product,staffId:staff.id};});
+      const checked=await readControl(async state=>{const staff=await actor(state);const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id)throw new Error("Independent product approver required.");if(approve)assertProductPolicy(state,product);return {product,staffId:staff.id};});
       if(approve)await validateProductSchedules(checked.product);
       return await locked(async state=>{const staff=await actor(state);const current=state.products.find(p=>p.id===id);if(staff.id!==checked.staffId||JSON.stringify(current)!==JSON.stringify(checked.product))throw new Error("Product changed while pricing. Review again.");decideProduct(state,staff.id,id,approve,approve);return json({ok:true});});
     }
@@ -212,7 +212,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(id&&!app)throw new Error("Only your own draft may be changed.");
         const target=name==="applications/submit"?app:input;if(!target)throw new Error("Draft not found.");
         const product=state.products.find(p=>p.id===target.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a verified approved product.");
-        return {product,app,target,staffId:staff.id};
+        assertProductPolicy(state,product);return {product,app,target,staffId:staff.id};
       });
       const contract=await canonicalContract(checked.product,checked.target.principalPesewas,checked.target.termMonths);
       return locked(async state=>{
@@ -234,6 +234,8 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "roles/update") { updateRole(state, staff.id, String(body.id || ""), (body.permissions as Permission[]) || []); return json({ ok: true }); }
       if (name === "staff") return json({error:"Use a staff invitation."},410);
       if (name === "staff/status") { setStaffStatus(state, staff.id, String(body.id || ""), body.status === "suspended" ? "suspended" : "active"); return json({ ok: true }); }
+      if(name==="business-policy/propose"){const policy=proposeBusinessPolicy(state,staff.id,body.limits as BusinessLimits);return json({ok:true,id:policy.id});}
+      if(name==="business-policy/decide"){decideBusinessPolicy(state,staff.id,String(body.id||""),body.approve===true);return json({ok:true});}
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
 

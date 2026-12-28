@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  addFirstAdministrator, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
+  addFirstAdministrator, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, type BusinessLimits, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
   publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
@@ -21,7 +21,18 @@ const officer = createStaff(state, admin.id, { name: "Kwame Boateng", phone: "02
 assert.equal(officer.mustChangePassword, true);
 const head = createStaff(state, admin.id, { name: "Efua Sarpong", phone: "0554000004", roleId: "head", branchId: null, password }, "hash-head");
 
-const draft = saveProduct(state, officer.id, { ...blankProduct("WK-01"), name: "Working capital" });
+const limits:BusinessLimits={minPrincipalPesewas:50000,maxPrincipalPesewas:2000000,minTermMonths:1,maxTermMonths:6,maxAnnualRatePercent:"30",maxTermRatePercent:"25",maxLateAnnualRatePercent:"15",maxProcessingFeePesewas:10000,maxProcessingFeeBps:300,maxCollateralPesewas:20000,maxCollateralBps:1000,maxInstallmentToIncomeBps:4000,minGuarantors:0,maxGuarantors:5,maxBranchApprovalPesewas:500000,minGraceDays:0,maxGraceDays:15};
+const fixtureProduct=(code="WK-01")=>({...blankProduct(code,limits),name:"Working capital test fixture",annualRatePercent:"24",lateAnnualRatePercent:"12",graceDays:3,processingFeeBps:200,minGuarantors:1,earlySettlement:"REBATE_UNEARNED_INTEREST" as const,unearnedRebateBps:10000});
+assert.throws(()=>saveProduct(state,officer.id,fixtureProduct()),/approved institution business policy/);
+assert.throws(()=>proposeBusinessPolicy(state,officer.id,limits),/permission/);
+const businessPolicy=proposeBusinessPolicy(state,admin.id,limits);
+assert.throws(()=>decideBusinessPolicy(state,admin.id,businessPolicy.id,true),/different authorized/);
+decideBusinessPolicy(state,head.id,businessPolicy.id,true);
+assert.equal(businessPolicy.status,"approved");
+assert.throws(()=>saveProduct(state,officer.id,{...fixtureProduct("OUT-01"),annualRatePercent:"31"}),/outside institution policy/);
+assert.equal(blankProduct("",businessPolicy).annualRatePercent,"");
+assert.equal(blankProduct("",businessPolicy).maxInstallmentToIncomeBps,4000);
+const draft = saveProduct(state, officer.id, { ...fixtureProduct("WK-01"), name: "Working capital" });
 submitProduct(state, officer.id, draft.id);
 assert.throws(() => decideProduct(state, officer.id, draft.id, true), /permission/);
 assert.throws(()=>decideProduct(state,head.id,draft.id,true),/Validate/);
@@ -71,8 +82,8 @@ const escalated=saveApplication(state,officer.id,inputLoan,flatContract);submitA
 const support=createStaff(state,admin.id,{name:"Support Agent",phone:"0554000133",roleId:"support",branchId:branch.id,password},"hash-support");
 assert.equal(publicState(state,support).applications.length,0);
 assert.ok(!JSON.stringify(publicState(state,admin)).includes("hash-admin"));
-assert.throws(()=>saveProduct(state,officer.id,{...blankProduct("RD-00"),method:"REDUCING",rateBasis:"FOR_THE_TERM",annualRatePercent:"20"}),/annual rate/);
-const reducing=saveProduct(state,officer.id,{...blankProduct("RD-01"),method:"REDUCING",frequency:"MONTHLY",minTermMonths:1,maxTermMonths:1});
+assert.throws(()=>saveProduct(state,officer.id,{...fixtureProduct("RD-00"),method:"REDUCING",rateBasis:"FOR_THE_TERM",annualRatePercent:"20"}),/annual rate/);
+const reducing=saveProduct(state,officer.id,{...fixtureProduct("RD-01"),method:"REDUCING",frequency:"MONTHLY",minTermMonths:1,maxTermMonths:1});
 submitProduct(state,officer.id,reducing.id);decideProduct(state,head.id,reducing.id,true,true);
 const reducingContract:CanonicalContract={quote:{principalPesewas:100000,interestPesewas:2000,repaymentPesewas:102000,netCashPesewas:98000,instalments:1,method:"REDUCING"},schedule:[{number:1,principalPesewas:100000,interestPesewas:2000,paymentPesewas:102000,principalBalancePesewas:0}]};
 const ra=saveApplication(state,officer.id,{...inputLoan,productId:reducing.id,termMonths:1,monthlyIncomePesewas:500000},reducingContract);
@@ -137,3 +148,12 @@ assert.equal(setupAllowedForEnvironment(setupEnv),true);
 assert.equal(setupAllowedForEnvironment({...setupEnv,RAILWAY_SERVICE_NAME:"blue-spark-web"}),false);
 assert.equal(setupAllowedForEnvironment({...setupEnv,BLUE_SPARK_DATABASE_URL:"postgresql://public.example/db"}),false);
 assert.equal(setupAllowedForEnvironment({...setupEnv,BLUE_SPARK_SETUP_TOKEN:""}),false);
+
+const tighter=proposeBusinessPolicy(state,admin.id,{...limits,maxAnnualRatePercent:"20",maxInstallmentToIncomeBps:3000});
+decideBusinessPolicy(state,head.id,tighter.id,true);
+assert.equal(businessPolicy.status,"retired");assert.equal(tighter.version,2);
+assert.throws(()=>assertProductPolicy(state,draft),/outside institution policy v2/);
+assert.throws(()=>saveApplication(state,officer.id,inputLoan,flatContract),/outside institution policy v2/);
+assert.equal(application.businessPolicyVersion,1);assert.equal(application.policy?.annualRatePercent,"24");assert.equal(application.repaymentPesewas,106000);
+assert.equal(blankProduct("",tighter).maxInstallmentToIncomeBps,3000);
+console.log("Business policy maker-checker, institution ceilings, versioned contract snapshot and no default interest passed.");
