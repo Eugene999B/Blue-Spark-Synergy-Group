@@ -92,9 +92,10 @@ export async function readPublishedCompany(){
   const url=process.env.BLUE_SPARK_DATABASE_URL;
   if(!url)throw new Error("Institution database is unavailable.");
   const {Client}=await import("pg");
-  const client=new Client({connectionString:url,connectionTimeoutMillis:2500,statement_timeout:2000});
+  const client=new Client({connectionString:url,connectionTimeoutMillis:2500});
   await client.connect();
   try{
+    await client.query("set statement_timeout = 2000");
     const result=await client.query<{organization:Organization}>("select document->'organization' as organization from bluespark_control where id=1");
     return publishedCompany({organization:result.rows[0]?.organization||emptyState().organization});
   }finally{await client.end();}

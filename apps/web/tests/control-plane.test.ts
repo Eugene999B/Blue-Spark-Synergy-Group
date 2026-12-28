@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   addFirstAdministrator, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
-  flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
+  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
 const password = "Correct-Horse-12";
@@ -86,3 +86,14 @@ assert.throws(()=>acceptStaffRecovery(state,hashD,newAdmin.phone,password,"new-h
 assert.ok(publicState(state,admin).invites.every(i=>!("tokenHash" in i)));
 assert.equal(publicState(state,officer).invites.length,0);
 console.log("Invitation, expiry, revocation, password recovery and credential isolation passed.");
+
+// Public profile must never expose a saved contact until expressly approved.
+const org={legalName:"Blue Spark Synergy Group",city:"Kumasi",address:"Business address",phone:"0244000100",registrationNumber:"PRIVATE-REGISTRATION",publicEmail:"business@example.invalid",publishContact:false};
+saveOrganization(state,admin.id,org);
+assert.equal(publishedCompany(state).contact,null);
+assert.throws(()=>saveOrganization(state,admin.id,{...org,publicEmail:"invalid-email"}),/valid company email/);
+saveOrganization(state,admin.id,{...org,publishContact:true});
+assert.equal(publishedCompany(state).contact?.email,org.publicEmail);
+assert.ok(!JSON.stringify(publishedCompany(state)).includes(org.registrationNumber));
+saveOrganization(state,admin.id,{...org,publishContact:false});
+assert.equal(publishedCompany(state).contact,null);

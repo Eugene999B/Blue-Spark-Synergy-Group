@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 const base=process.env.BLUE_SPARK_TEST_URL||"http://127.0.0.1:3000";
 const request=(path,body,cookie)=>fetch(base+path,{redirect:"manual",method:body===undefined?"GET":"POST",headers:{...(body===undefined?{}:{"content-type":"application/json",origin:base}),...(cookie?{cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});
 const readState=async cookie=>{const r=await request("/api/control/state",undefined,cookie);assert.equal(r.status,200);return r.json()};
-for (const path of ["/","/settings","/operations","/customer/login","/staff/invitation","/staff/recovery","/staff/reset-password"]) {
+for (const path of ["/","/company/help","/company/security","/settings","/operations","/customer/login","/staff/invitation","/staff/recovery","/staff/reset-password"]) {
  const r=await request(path);assert.equal(r.status,200,path);assert.equal(r.headers.get("x-frame-options"),"DENY");
 }
 assert.equal((await request("/api/exports")).status,404);
+assert.equal((await request("/api/company-profile")).status,404);
 assert.equal((await request("/staff/login")).status,307);
 const anonymous=await readState();assert.equal(anonymous.viewer,null);assert.ok(!("customers" in anonymous));assert.ok(!("staff" in anonymous));assert.ok(!("audit" in anonymous));
 const actor={name:"CI Institution Admin",phone:"0244000099",password:"CI-Password-Only-2026"};
