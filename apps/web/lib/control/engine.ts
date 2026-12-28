@@ -23,7 +23,7 @@ export interface Staff {
   status: StaffStatus; passwordHash: string; failedAttempts: number; lockedUntil: number | null;
   mustChangePassword: boolean; createdBy: string | null; sessionVersion?: string;
 }
-export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string }
+export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string; publicEmail?: string; publishContact?: boolean }
 export interface SecurityPolicy {
   sessionMinutes: number; passwordMinLength: number; lockoutAttempts: number; lockoutMinutes: number;
   mfaRequiredForStaff: boolean; quietHourStart: number; quietHourEnd: number;
@@ -71,7 +71,7 @@ function role(id: string, name: string, description: string, permissions: Permis
 }
 export function emptyState(): ControlState {
   return {
-    organization: { legalName: "Blue Spark Synergy Group", city: "", address: "", phone: "", registrationNumber: "" },
+    organization: { legalName: "Blue Spark Synergy Group", city: "", address: "", phone: "", registrationNumber: "", publicEmail:"", publishContact:false },
     security: { sessionMinutes: 30, passwordMinLength: 12, lockoutAttempts: 5, lockoutMinutes: 15, mfaRequiredForStaff: true, quietHourStart: 20, quietHourEnd: 7 },
     branches: [],
     roles: [
@@ -292,11 +292,19 @@ export function saveOrganization(state: ControlState, actorId: string, input: Or
   const legalName = input.legalName.trim();
   if (legalName.length < 3 || legalName.length > 120) throw new Error("Enter the registered company name.");
   const phone = input.phone.trim() ? normalizePhone(input.phone) : "";
+  const publicEmail=(input.publicEmail||"").trim().toLowerCase();
+  if(publicEmail&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(publicEmail)||publicEmail.length>120))throw new Error("Enter a valid company email.");
+  if(input.publishContact&&!phone&&!publicEmail&&!input.address.trim())throw new Error("Enter at least one company contact before publishing.");
   state.organization = {
     legalName, city: input.city.trim().slice(0, 80), address: input.address.trim().slice(0, 180),
-    phone, registrationNumber: input.registrationNumber.trim().slice(0, 40)
+    phone, registrationNumber: input.registrationNumber.trim().slice(0, 40), publicEmail, publishContact:input.publishContact===true
   };
   audit(state, actorId, "organization.update", legalName);
+}
+/** Explicitly published business details only. No personal or institutional records. */
+export function publishedCompany(state:Pick<ControlState,"organization">) {
+  const org=state.organization;
+  return {name:org.legalName,contact:org.publishContact===true?{city:org.city,address:org.address,phone:org.phone,email:org.publicEmail||""}:null};
 }
 export function saveSecurity(state: ControlState, actorId: string, input: SecurityPolicy): void {
   requirePermission(state, actorId, "security.write");
@@ -544,6 +552,7 @@ export function acceptStaffRecovery(state:ControlState,tokenHash:string,phone:st
   r.status="accepted";r.tokenHash="";
   for(const other of state.recoveries)if(other.staffId===staff.id&&other.id!==r.id&&["sent","sending"].includes(other.status)){other.status="revoked";other.tokenHash="";}
 }
+
 export function publicState(state: ControlState, viewer: Staff) {
   const permissions = new Set(permissionsOf(state, viewer));
   const all = permissions.has("scope.all") && viewer.branchId === null;

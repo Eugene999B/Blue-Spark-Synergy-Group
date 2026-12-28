@@ -1,7 +1,7 @@
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { emptyState, type ControlState } from "./engine";
+import { emptyState, publishedCompany, type ControlState, type Organization } from "./engine";
 
 const FILE = process.env.BLUE_SPARK_CONTROL_FILE || "/tmp/bluespark-control.json";
 let chain: Promise<unknown> = Promise.resolve();
@@ -85,4 +85,17 @@ function normalize(parsed: ControlState): ControlState {
     recoveries: (parsed.recoveries || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
     roles: parsed.roles?.length ? parsed.roles : base.roles
   };
+}
+
+/** Read the business profile without taking a write lock or loading staff/customer records. */
+export async function readPublishedCompany(){
+  const url=process.env.BLUE_SPARK_DATABASE_URL;
+  if(!url)throw new Error("Institution database is unavailable.");
+  const {Client}=await import("pg");
+  const client=new Client({connectionString:url,connectionTimeoutMillis:2500,statement_timeout:2000});
+  await client.connect();
+  try{
+    const result=await client.query<{organization:Organization}>("select document->'organization' as organization from bluespark_control where id=1");
+    return publishedCompany({organization:result.rows[0]?.organization||emptyState().organization});
+  }finally{await client.end();}
 }

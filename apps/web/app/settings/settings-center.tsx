@@ -11,7 +11,7 @@ type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustCh
 type InviteRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;issuedAt:number;expiresAt:number;status:string};
 type State={
   ready:boolean; setupAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
-  organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string};
+  organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
   branches:Branch[]; roles:Role[]; products:Product[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
@@ -105,9 +105,10 @@ function OrganizationForm({state,onSaved,onError}:{state:State;onSaved:(m:string
     <label><span>Registered name</span><input value={form.legalName} onChange={e=>setForm({...form,legalName:e.target.value})}/></label>
     <label><span>Registration number</span><input value={form.registrationNumber} onChange={e=>setForm({...form,registrationNumber:e.target.value})}/></label>
     <label><span>City</span><input value={form.city} onChange={e=>setForm({...form,city:e.target.value})}/></label>
-    <label><span>Phone</span><input value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
+    <label><span>Business phone</span><input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
+    <label><span>Business email</span><input type="email" value={form.publicEmail||""} onChange={e=>setForm({...form,publicEmail:e.target.value})}/></label>
     <label><span>Address</span><input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
-  </div><button className="st-primary" type="submit">Save company profile</button></form>;
+  </div><label className="st-toggle"><span><b>Publish company contact details</b><small>Show only approved business phone, email and address on the public website.</small></span><input type="checkbox" checked={!!form.publishContact} onChange={e=>setForm({...form,publishContact:e.target.checked})}/></label><button className="st-primary" type="submit">Save company profile</button></form>;
 }
 function BranchForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [code,setCode]=useState("");const [name,setName]=useState("");

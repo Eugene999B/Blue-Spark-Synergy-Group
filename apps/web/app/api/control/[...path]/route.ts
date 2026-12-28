@@ -184,7 +184,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     return await locked(async state => {
       const staff = await actor(state);
       if ((name === "customers" || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
-      if (name === "organization") { saveOrganization(state, staff.id, { legalName: String(body.legalName || ""), city: String(body.city || ""), address: String(body.address || ""), phone: String(body.phone || ""), registrationNumber: String(body.registrationNumber || "") }); return json({ ok: true }); }
+      if (name === "organization") { saveOrganization(state, staff.id, { legalName: String(body.legalName || ""), city: String(body.city || ""), address: String(body.address || ""), phone: String(body.phone || ""), registrationNumber: String(body.registrationNumber || ""), publicEmail:String(body.publicEmail||""), publishContact:body.publishContact===true }); return json({ ok: true }); }
       if (name === "security") { saveSecurity(state, staff.id, body as unknown as SecurityPolicy); return json({ ok: true }); }
       if (name === "branches") { const branch = createBranch(state, staff.id, { code: String(body.code || ""), name: String(body.name || "") }); return json({ ok: true, id: branch.id }); }
       if (name === "branches/active") { setBranchActive(state, staff.id, String(body.id || ""), Boolean(body.active)); return json({ ok: true }); }
