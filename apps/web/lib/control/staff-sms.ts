@@ -17,3 +17,12 @@ export async function sendStaffLink(phone:string, token:string, purpose:"invite"
     return data.status==="success";
   } catch { return false; }
 }
+
+/** Called only after the customer onboarding and sender-approval gates pass. */
+export async function sendCustomerOtp(phone:string,code:string):Promise<boolean>{
+ if(!staffSmsConfigured()||process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED!=="true")return false;
+ try{
+  const r=await fetch("https://sms.arkesel.com/api/v2/sms/send",{method:"POST",headers:{"api-key":process.env.BLUE_SPARK_ARKESEL_API_KEY!,"content-type":"application/json"},body:JSON.stringify({sender:process.env.BLUE_SPARK_ARKESEL_SENDER_ID,message:"Blue Spark verification code: "+code+". Expires in 5 minutes. Do not share it.",recipients:[phone]}),signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});
+  return r.ok&&(await r.json() as {status?:string}).status==="success";
+ }catch{return false;}
+}

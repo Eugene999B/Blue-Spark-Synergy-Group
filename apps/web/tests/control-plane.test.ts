@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {portal} from "../lib/control/customer-portal.ts";
 import {
   addFirstAdministrator, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, type BusinessLimits, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
   publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
@@ -64,6 +65,8 @@ recordIdentityReview(state,head.id,customer.id,"REF-001");
 const inputLoan={customerId:customer.id,productId:draft.id,principalPesewas:100000,termMonths:3,purpose:"Stock",guarantors:1,monthlyIncomePesewas:250000,externalDebtPesewas:0,incomeEvidenceRef:"INCOME-001",guarantorEvidence:[{name:"Test Guarantor",phone:"0554000132",consentRef:"CONSENT-001",liabilityPesewas:100000}]};
 assert.throws(()=>saveApplication(state,manager.id,inputLoan,flatContract),/permission/);
 const application=saveApplication(state,officer.id,inputLoan,flatContract);
+assert.throws(()=>submitApplication(state,officer.id,application.id,flatContract),/Verified customer identity/);
+portal(state).kyc.push({customerId:customer.id,requestedAt:new Date().toISOString(),status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedBy:head.id,verifiedAt:new Date().toISOString()});
 submitApplication(state,officer.id,application.id,flatContract);
 assert.throws(()=>reviewApplication(state,officer.id,application.id,true),/permission/);
 reviewApplication(state,manager.id,application.id,false,"Verify purpose",true);
@@ -177,3 +180,4 @@ assert.equal(emergencyAdminAvailable(state,admin.phone,recoveryDigest),false);
 assert.throws(()=>recoverAdministrator(state,admin.phone,recoveryDigest,"Another-Password-88","other-hash"),/invalid, expired or already used/);
 assert.ok(!JSON.stringify(publicState(state,admin)).includes(recoveryDigest));
 console.log("Administrator emergency recovery: role restriction, time bound, permanent password, one-time consumption, invalidation passed.");
+

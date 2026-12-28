@@ -1,3 +1,4 @@
+import type {PortalData} from "./customer-portal";
 import type {JournalDraft} from "./journal";
 import type {LedgerAccount,SmsPolicy} from "./reporting";
 /**
@@ -57,7 +58,7 @@ export interface Product {
 }
 export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined" | "cancelled";
-export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean }
+export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; registeredAt?:string; privacyConsentAt?:string }
 export interface Application {
   createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
@@ -70,7 +71,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[];
+  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData;
 }
 export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
 export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
@@ -273,6 +274,16 @@ export function setStaffStatus(state: ControlState, actorId: string, staffId: st
   target.status = status;
   if (status === "suspended") { target.failedAttempts = 0; target.lockedUntil = null; }
   audit(state, actorId, status === "active" ? "staff.restore" : "staff.suspend", target.roleId);
+}
+export function changeStaffAssignment(state:ControlState,actorId:string,staffId:string,roleId:string,branchId:string|null){
+  const actor=actorOf(state,actorId);if(actor.roleId!=="super"||actor.id===staffId)throw new Error("Another Super Administrator must change your role.");
+  const target=state.staff.find(s=>s.id===staffId),role=state.roles.find(r=>r.id===roleId);
+  if(!target||!role)throw new Error("Choose a staff member and role.");
+  const all=role.permissions.includes("scope.all");if(all?branchId!==null:!state.branches.some(b=>b.id===branchId&&b.active))throw new Error(all?"Use all-branch access for this role.":"Choose an active branch.");
+  if(target.roleId==="super"&&target.status==="active"&&roleId!=="super"&&!state.staff.some(s=>s.id!==staffId&&s.roleId==="super"&&s.status==="active"))throw new Error("Keep at least one active Super Administrator.");
+  // Existing open assignments must be handed over before changing branch.
+  if(target.branchId!==branchId&&state.applications.some(a=>["draft","submitted","recommended"].includes(a.status)&&(a.originatedBy===target.id||a.reviewedBy===target.id)))throw new Error("Resolve open loan files before moving this staff member.");
+  target.roleId=roleId;target.branchId=branchId;target.sessionVersion=crypto.randomUUID();audit(state,actorId,"staff.assignment",target.id+" → "+role.name);
 }
 export function changePassword(state: ControlState, staffId: string, nextPassword: string, passwordHash: string): void {
   const staff = actorOf(state, staffId);
@@ -503,7 +514,7 @@ export function createCustomer(state: ControlState, actorId: string, input: { na
   if (!branch) throw new Error("Choose an active branch.");
   branchOk(state, actor, branch.id, false);
   const phone = normalizePhone(input.phone);
-  if (state.customers.some(item => item.phone === phone && item.active)) throw new Error("An active customer already uses that phone number.");
+  if (state.customers.some(item => item.phone === phone)) throw new Error("A customer already uses that phone number. Restore the existing record instead.");
   const customer: Customer = { id: crypto.randomUUID(), name: cleanName(input.name), phone, branchId: branch.id, createdBy: actorId, active: true };
   state.customers.push(customer);
   audit(state, actorId, "customer.create", branch.code);
@@ -553,6 +564,7 @@ export function submitApplication(state:ControlState,actorId:string,applicationI
   const actor=requirePermission(state,actorId,"lending.originate");const app=state.applications.find(a=>a.id===applicationId);
   if(!app||app.status!=="draft"||app.originatedBy!==actor.id)throw new Error("You can only submit your own draft.");
   const customer=state.customers.find(c=>c.id===app.customerId&&c.active);if(!customer?.identityReviewRef||!customer.identityReviewedBy)throw new Error("Independent identity evidence review is required.");
+  if(!state.customerPortal?.kyc.some(k=>k.customerId===customer.id&&k.status==="verified"))throw new Error("Verified customer identity is required.");
   if(!app.incomeEvidenceRef||!app.guarantorEvidence||app.externalDebtPesewas===undefined)throw new Error("Income, debt and guarantor evidence are required.");
   const product=state.products.find(p=>p.id===app.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("The product is no longer approved. Choose a current product.");
   const businessPolicy=assertProductPolicy(state,product);

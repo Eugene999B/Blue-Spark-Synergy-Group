@@ -1,4 +1,6 @@
 "use client";
+import CustomerWorkspace from "./customer-workspace";
+import {Eye,EyeOff} from "lucide-react";
 import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
@@ -22,8 +24,9 @@ type State={
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
+ {key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
   {key:"account",title:"My account",icon:LockKeyhole},
   {key:"journals",title:"Journal preparation",icon:FileText},
   {key:"settings",title:"Settings",icon:Settings2},
@@ -64,7 +67,8 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   const title=tabs.find(t=>t.key===tab)?.title||"Overview";
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
-  const allowed=tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const customerServices=can("customers.write")||can("customers.support")||loan;
+  const allowed=tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
     {["organization","branches","business-policy","products","security"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
@@ -74,6 +78,8 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
     <section className={tab==="overview"?"bs-overview":"st-work bs-work-card"}>
         {tab==="overview"&&<Overview state={state} navigate={navigate}/>}
         {tab==="settings"&&<SettingsLinks permissions={state.viewer.permissions}/>}
+        {tab==="customer-services"&&allowed&&<CustomerWorkspace mode="work" permissions={state.viewer.permissions} superAdmin={state.viewer.roleId==="super"}/>}
+        {tab==="customer-access"&&allowed&&<CustomerWorkspace mode="settings" permissions={state.viewer.permissions} superAdmin={true}/>}
         {tab==="finance"&&finance&&<Portfolio report={state.report}/>}
         {tab==="account"&&<MyAccount state={state} onSaved={async()=>{await reload();setNotice("Password changed.");}}/>}
         {tab==="journals"&&can("finance.read")&&<JournalRegister accounts={state.ledgerAccounts||[]} branches={state.branches} rows={state.journalDrafts||[]} viewer={state.viewer} onSubmit={async v=>{await call("accounting/journals",v);await reload();setNotice("Journal submitted for independent review.");}} onDecide={async v=>{await call("accounting/journals/decide",v);await reload();setNotice("Journal review recorded.");}}/>}
@@ -99,17 +105,16 @@ function SetupGate({onDone}:{onDone:()=>Promise<unknown>}){
  {error&&<p role="alert" className="calc-error">{error}</p>}<button className="st-primary" disabled={busy}>{busy?"Setting up…":"Create first administrator"}</button></form></div></section></main>;
 }
 function Gate({onDone,adminRecoveryAvailable}:{onDone:()=>Promise<unknown>;adminRecoveryAvailable:boolean}){
-  const [form,setForm]=useState({phone:"",password:"",code:"",confirmPassword:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [recovery,setRecovery]=useState(false);
+  const [form,setForm]=useState({phone:"",password:"",code:"",confirmPassword:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [recovery,setRecovery]=useState(false);const [showPassword,setShowPassword]=useState(false);
   async function submit(event:FormEvent){event.preventDefault();setError("");setBusy(true);try{await call(recovery?"admin-recovery":"login",recovery?form:{phone:form.phone,password:form.password});await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}finally{setBusy(false);}}
-  return <main className="bs-auth-page"><aside className="bs-auth-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><div><ShieldCheck size={32}/><h2>Staff workspace</h2><p>Blue Spark Synergy Group</p></div></aside>
-    <section className="bs-auth-content"><div className="bs-auth-panel"><a className="bs-auth-back" href="https://blue-spark-web-production.up.railway.app/">← Home</a><h1>{recovery?"Recover administrator access":"Staff sign in"}</h1><form className="bs-auth-form" onSubmit={submit}>
+  return <main className="bs-auth-page bs-staff-login"><section className="bs-auth-content"><div className="bs-auth-panel"><a className="bs-login-brand" href="https://blue-spark-web-production.up.railway.app/"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><span>Blue Spark<small>SYNERGY GROUP</small></span></a><div className="bs-login-heading"><h1>{recovery?"Recover administrator access":"Staff sign in"}</h1><p>Access your Blue Spark workspace.</p></div><form className="bs-auth-form" onSubmit={submit}>
       <label>Mobile number<input required type="tel" inputMode="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} autoComplete="username" placeholder="05X XXX XXXX"/></label>
       {recovery&&<label>One-time recovery code<input required type="password" autoComplete="off" value={form.code} onChange={e=>setForm({...form,code:e.target.value})}/></label>}
-      <label>{recovery?"New permanent password":"Password"}<input required type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete={recovery?"new-password":"current-password"}/></label>
+      <label>{recovery?"New permanent password":"Password"}<div className="bs-password-field"><input required type={showPassword?"text":"password"} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete={recovery?"new-password":"current-password"}/><button type="button" aria-label={showPassword?"Hide password":"Show password"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>
       {recovery&&<label>Confirm new password<input required type="password" autoComplete="new-password" value={form.confirmPassword} onChange={e=>setForm({...form,confirmPassword:e.target.value})}/></label>}
       {!recovery&&<a className="bs-forgot" href="/staff/recovery">Forgot password?</a>}{error&&<p role="alert" className="calc-error">{error}</p>}
       <button type="submit" disabled={busy} className="st-primary">{busy?"Please wait…":recovery?"Reset password and sign in":"Sign in"}<ArrowRight size={18}/></button>
-    </form>{adminRecoveryAvailable&&<button className="bs-forgot" type="button" onClick={()=>{setRecovery(!recovery);setError("");setForm({...form,password:"",code:"",confirmPassword:""});}}>{recovery?"Back to sign in":"Use one-time administrator recovery code"}</button>}<p className="bs-help">New staff use the invitation sent to their phone.</p><a className="bs-auth-back" href="https://blue-spark-customer-production.up.railway.app/">Customer portal</a></div></section></main>;
+    </form>{adminRecoveryAvailable&&<button className="bs-forgot" type="button" onClick={()=>{setRecovery(!recovery);setError("");setForm({...form,password:"",code:"",confirmPassword:""});}}>{recovery?"Back to sign in":"Use one-time administrator recovery code"}</button>}<footer className="bs-login-footer"><ShieldCheck size={16}/> Staff access only <a href="https://blue-spark-customer-production.up.railway.app/">Customer portal</a></footer></div></section></main>;
 }
 function PasswordGate({onDone}:{onDone:()=>Promise<unknown>}){
   const [password,setPassword]=useState("");const [error,setError]=useState("");
@@ -245,6 +250,7 @@ function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promi
 function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
  const [form,setForm]=useState({name:"",phone:"",roleId:"credit",branchId:"",currentPassword:""});
  const [search,setSearch]=useState("");const [busy,setBusy]=useState(false);
+ const [assignment,setAssignment]=useState<{id:string;roleId:string;branchId:string;currentPassword:string}|null>(null);
  const role=state.roles.find(r=>r.id===form.roleId);
  const needsBranch=role&&!role.permissions.includes("scope.all")&&role.id!=="super";
  const roleName=(id:string)=>state.roles.find(r=>r.id===id)?.name||id;
@@ -262,7 +268,8 @@ function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;on
    <button className="st-primary" type="submit" disabled={busy||!state.smsEnabled}>{busy?"Sending…":"Send invitation"}<ArrowRight size={17}/></button><span className="bs-help"> Valid for 4 hours. {!state.smsEnabled&&<a href="/settings?tab=sms">SMS settings</a>}</span>
  </form>
  <div className="bs-section-head"><h3>Staff directory</h3><label className="bs-search"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search staff"/></label></div>
- <div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{state.staff.filter(p=>matches(p.name,p.phone)).map(person=><tr key={person.id}><td data-label="Name"><strong>{person.name}</strong></td><td data-label="Phone">{person.phone}</td><td data-label="Role">{roleName(person.roleId)}</td><td data-label="Status">{status(person.status)}</td><td data-label="Action">{person.id!==state.viewer?.id&&<button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/status",{id:person.id,status:person.status==="active"?"suspended":"active"});await onSaved("Staff access updated.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{person.status==="active"?"Suspend":"Restore"}</button>}</td></tr>)}</tbody></table></div>
+ {assignment&&<form className="bs-invite-form" onSubmit={async e=>{e.preventDefault();setBusy(true);try{const r=state.roles.find(r=>r.id===assignment.roleId);await call("staff/assignment",{...assignment,branchId:r?.permissions.includes("scope.all")?null:assignment.branchId});setAssignment(null);await onSaved("Role and branch updated. Previous sessions signed out.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}finally{setBusy(false);}}}><h3>Change role · {state.staff.find(s=>s.id===assignment.id)?.name}</h3><div className="st-fields"><label>Role<select value={assignment.roleId} onChange={e=>setAssignment({...assignment,roleId:e.target.value,branchId:""})}>{state.roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>{!state.roles.find(r=>r.id===assignment.roleId)?.permissions.includes("scope.all")&&<label>Branch<select required value={assignment.branchId} onChange={e=>setAssignment({...assignment,branchId:e.target.value})}><option value="">Choose branch</option>{state.branches.filter(b=>b.active).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}<label>Confirm password<input required type="password" autoComplete="current-password" value={assignment.currentPassword} onChange={e=>setAssignment({...assignment,currentPassword:e.target.value})}/></label></div><div className="bs-record-actions"><button type="submit" className="st-primary" disabled={busy}>Save assignment</button><button type="button" onClick={()=>setAssignment(null)}>Cancel</button></div></form>}
+ <div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Role</th><th>Status</th><th>Action</th></tr></thead><tbody>{state.staff.filter(p=>matches(p.name,p.phone)).map(person=><tr key={person.id}><td data-label="Name"><strong>{person.name}</strong></td><td data-label="Phone">{person.phone}</td><td data-label="Role">{roleName(person.roleId)}</td><td data-label="Status">{status(person.status)}</td><td data-label="Action">{person.id!==state.viewer?.id&&<><button type="button" onClick={()=>setAssignment({id:person.id,roleId:person.roleId,branchId:person.branchId||"",currentPassword:""})}>Change role</button><button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/status",{id:person.id,status:person.status==="active"?"suspended":"active"});await onSaved("Staff access updated.");}catch(e){onError(e instanceof Error?e.message:"Update failed");}}}>{person.status==="active"?"Block":"Restore"}</button></>}</td></tr>)}</tbody></table></div>
  <h3>Invitations</h3><div className="st-table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Expiry</th><th>Status</th><th>Action</th></tr></thead><tbody>{(state.invites||[]).filter(i=>matches(i.name,i.phone)).map(i=><tr key={i.id}><td data-label="Name"><strong>{i.name}</strong><small>{i.phone}</small></td><td data-label="Role">{roleName(i.roleId)}</td><td data-label="Expiry">{new Date(i.expiresAt).toLocaleString("en-GH",{timeZone:"Africa/Accra",dateStyle:"medium",timeStyle:"short"})}</td><td data-label="Status">{status(i.status)}</td><td data-label="Action">{["sent","sending"].includes(i.status)&&<button className="bs-table-action" type="button" onClick={async()=>{try{await call("staff/invite/revoke",{id:i.id});await onSaved("Invitation revoked.");}catch(e){onError(e instanceof Error?e.message:"Could not revoke");}}}>Revoke</button>}</td></tr>)}{!(state.invites||[]).length&&<tr><td data-label="Name" colSpan={5} className="bs-empty">No invitations yet</td></tr>}</tbody></table></div></div>;
 }
 function SecurityForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){

@@ -17,6 +17,10 @@ export function middleware(req:NextRequest){
  if(fixture)return NextResponse.next();
  const target:Portal=path.startsWith("/customer/")||path==="/customer"?"customer":path==="/"||path.startsWith("/company/")?"company":"staff";
  if(path==="/api/company-profile")return portal&&portal!=="staff"?locked(new NextResponse("Not found",{status:404})):locked(NextResponse.next());
+ if(path==="/api/customer"||path==="/api/customer-bridge"){
+  const expected=path==="/api/customer"?"customer":"staff";
+  return portal&&portal!==expected?locked(new NextResponse("Not found",{status:404})):locked(NextResponse.next());
+ }
  if(path.startsWith("/api/control")){
   if(portal&&portal!=="staff")return locked(new NextResponse("Not found",{status:404}));
   return locked(NextResponse.next());
@@ -39,3 +43,4 @@ export function middleware(req:NextRequest){
  return locked(NextResponse.next());
 }
 export const config={matcher:["/((?!_next/|images/|logo-official.svg|favicon.ico|robots.txt).*)"]};
+

@@ -1,3 +1,5 @@
+import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from "../../../../lib/control/customer-portal";
+import {changeStaffAssignment} from "../../../../lib/control/engine";
 import {journalView,createJournal,decideJournal,type JournalLine} from "../../../../lib/control/journal";
 import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
 import {applicationDocument} from "../../../../lib/control/documents";
@@ -72,10 +74,11 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
+      if(name==="portal"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json({...staffPortalView(state,staff,permissionsOf(state,staff)),live:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",verifiedEvidenceAvailable:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",smsAvailable:process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
       if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
@@ -248,12 +251,71 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding and lending are not enabled.");
         if(JSON.stringify(state.products.find(p=>p.id===checked.product.id))!==JSON.stringify(checked.product)||checked.app&&JSON.stringify(state.applications.find(a=>a.id===checked.app?.id))!==JSON.stringify(checked.app))throw new Error("File or product changed while pricing. Review again.");
         if(name==="applications/submit"){submitApplication(state,staff.id,checked.app!.id,contract);return json({ok:true});}
-        const application=saveApplication(state,staff.id,input,contract);return json({ok:true,id:application.id});
+        const requestId=String(body.customerRequestId||"");
+        const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&r.productId===input.productId&&["new","reviewing","needs_info"].includes(r.status)):undefined;
+        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths))throw new Error("The customer request changed. Review it again.");
+        const application=saveApplication(state,staff.id,input,contract);
+        if(request){request.status="linked";request.applicationId=application.id;request.assignedTo=staff.id;record(state,staff.id,"portal.loan_link",request.id);}
+        return json({ok:true,id:application.id});
       });
     }
     return await locked(async state => {
       const staff = await actor(state);
       if ((name === "customers" || name.startsWith("customers/") || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
+      if(name==="staff/assignment"){
+        if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
+        changeStaffAssignment(state,staff.id,String(body.id||""),String(body.roleId||""),body.branchId?String(body.branchId):null);return json({ok:true});
+      }
+      if(name.startsWith("portal/")){
+       const p=permissionsOf(state,staff),data=portal(state);
+       if(name==="portal/policy"){
+        if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
+        if(body.enabled===true&&(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true"||process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED!=="true"||!staffSmsConfigured()||!state.smsPolicy?.senderApproved))throw new Error("Onboarding and approved SMS delivery must be enabled privately first.");
+        const first=body.firstLoanLimitPesewas===null?undefined:Number(body.firstLoanLimitPesewas);
+        const policy=state.businessPolicies.find(p=>p.status==="approved");
+        if(first!==undefined&&(!Number.isSafeInteger(first)||first<=0||!policy||first<policy.minPrincipalPesewas||first>policy.maxPrincipalPesewas))throw new Error("Initial loan limit must be within the approved business policy.");
+        data.firstLoanLimitPesewas=first;data.enabled=body.enabled===true;data.allowNew=body.allowNew===true;record(state,staff.id,"portal.policy","Customer access settings updated");return json({ok:true});
+       }
+       const c=scopedCustomer(state,staff,p,String(body.customerId||""));
+       if(name==="portal/block"){
+        if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
+        c.portalBlocked=body.blocked===true;data.sessions=data.sessions.filter(s=>s.customerId!==c.id);record(state,staff.id,"portal.access",c.portalBlocked?"Customer portal blocked":"Customer portal restored");return json({ok:true});
+       }
+       if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")return json({error:"Customer processing is awaiting authorization."},403);
+       if(name==="portal/message"||name==="portal/messages/read"){
+        if(!p.includes("customers.support")&&!p.includes("customers.write"))throw new Error("Support permission required.");
+        if(name==="portal/message"){if(!c.active||c.portalBlocked)throw new Error("Customer account is not active.");addMessage(state,c,"staff",String(body.text||""),staff.id);}
+        else data.messages.filter(m=>m.customerId===c.id).forEach(m=>m.readByStaff=true);
+        return json({ok:true});
+       }
+       if(name==="portal/kyc/request"){
+        if(!p.includes("customers.write"))throw new Error("Customer registration permission required.");requestKyc(state,c);return json({ok:true});
+       }
+       if(name==="portal/kyc/review"){
+        if(!p.includes("customers.write")&&!p.includes("lending.branch_review")&&!p.includes("lending.head_office"))throw new Error("Verification review permission required.");
+        const k=data.kyc.find(k=>k.customerId===c.id);if(!k||!["requested","reviewing","returned"].includes(k.status))throw new Error("Verification case not found.");
+        const decision=String(body.decision||"");
+        if(decision==="reviewing"){k.status="reviewing";}
+        else if(decision==="returned"){const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");k.status="returned";k.note=note;}
+        else if(decision==="verified"){
+         // This is a manual attestation of an external authorized result, NEVER a local Ghana Card number or facial match.
+         if(process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED!=="true")throw new Error("Authorized verification provider not commissioned.");
+         if(c.createdBy===staff.id||staff.roleId==="super")throw new Error("Use an independent identity reviewer.");
+         const ref=String(body.reference||"").trim();if(!/^[A-Za-z0-9._/-]{8,80}$/.test(ref)||body.attest!==true||/^GHA[-0-9]+$/i.test(ref))throw new Error("Enter the authorized provider's result reference and confirm the checks.");
+         k.status="verified";k.reference=ref;k.verifiedBy=staff.id;k.verifiedAt=new Date().toISOString();c.portalBindingVerifiedAt=k.verifiedAt;c.identityReviewRef=ref;c.identityReviewedBy=staff.id;
+        }else throw new Error("Invalid verification decision.");
+        record(state,staff.id,"portal.kyc_review",k.status);return json({ok:true});
+       }
+       if(name==="portal/request/review"){
+        if(!p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x)))throw new Error("Loan processing permission required.");
+        const r=data.requests.find(r=>r.id===body.id&&r.customerId===c.id&&["new","reviewing","needs_info"].includes(r.status));if(!r)throw new Error("Request not found.");
+        const decision=String(body.decision||"");
+        if(decision==="reviewing"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Already assigned.");r.assignedTo=staff.id;r.status="reviewing";}
+        else if(decision==="needs_info"||decision==="declined"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Assigned to another officer.");const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");r.status=decision;r.note=note;r.assignedTo=staff.id;}
+        else throw new Error("Invalid request decision.");record(state,staff.id,"portal.request_review",r.status);return json({ok:true});
+       }
+       return json({error:"Not found"},404);
+      }
       if(name==="sms/policy"){
         if(staff.roleId!=="super")throw new Error("Super Administrator required.");
         if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
