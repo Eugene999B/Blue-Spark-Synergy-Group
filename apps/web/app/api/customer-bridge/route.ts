@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {bridgeKey,validBridge} from "../../../lib/control/customer-bridge";
-import {normalizePhone,type ControlState} from "../../../lib/control/engine";
+import {normalizePhone,assertProductPolicy,type ControlState} from "../../../lib/control/engine";
 import {locked,readControl,hashPassword,verifyPassword,dummyPasswordHash} from "../../../lib/control/store";
 import {staffSmsConfigured,sendCustomerOtp} from "../../../lib/control/staff-sms";
 import {portal,otp,digest,reserveOtp,finishOtp,verifyOtp,findProof,validPin,accountSetup,newSession,authenticate,customerView,requestLoan,requestKyc,addMessage,limitPortal,record,token} from "../../../lib/control/customer-portal";
@@ -38,7 +38,8 @@ export async function POST(req:Request){
    const existing=state.customers.filter(c=>c.phone===result.challenge.phone);
    const customer=existing.length===1&&existing[0].active&&!existing[0].portalBlocked?existing[0]:undefined;
    const account=customer&&p.accounts.find(a=>a.customerId===customer.id);
-   const mode=existing.length&&!customer?.portalBindingVerifiedAt?"assistance":account&&result.challenge.intent!=="reset"?"sign_in":existing.length?"existing":p.allowNew&&result.challenge.intent==="activate"?"new":"assistance";
+   const bound=customer&&(customer.portalBindingVerifiedAt||(customer.createdBy==="self-service"&&customer.privacyConsentAt&&account));
+   const mode=existing.length&&!bound?"assistance":account&&result.challenge.intent!=="reset"?"sign_in":existing.length&&(result.challenge.intent!=="reset"||account)?"existing":!existing.length&&p.allowNew&&result.challenge.intent==="activate"?"new":"assistance";
    return json({proof:result.proof,mode,branches:mode==="new"?state.branches.filter(b=>b.active).map(b=>({id:b.id,name:b.name})):[]});
   });
   if(action==="pin/setup"){
@@ -68,7 +69,7 @@ export async function POST(req:Request){
    const c=live(state)?authenticate(state,session,key,now):undefined;if(!c)return json({error:"Sign in again.",clearSession:true},401);
    const p=portal(state);
    if(action==="kyc/request"){if(input.consent!==true)return json({error:"Consent is required."},400);requestKyc(state,c);}
-   else if(action==="loan/request")requestLoan(state,c,input);
+   else if(action==="loan/request"){const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a current product.");assertProductPolicy(state,product);requestLoan(state,c,input);}
    else if(action==="loan/withdraw"){const r=p.requests.find(r=>r.id===input.id&&r.customerId===c.id&&["new","needs_info","reviewing"].includes(r.status));if(!r)return json({error:"Request cannot be withdrawn."},409);r.status="withdrawn";record(state,c.id,"portal.loan_withdraw",r.id);}
    else if(action==="message")addMessage(state,c,"customer",String(input.text||""));
    else if(action==="messages/read")p.messages.filter(m=>m.customerId===c.id).forEach(m=>m.readByCustomer=true);

@@ -23,17 +23,18 @@ test("five failed codes invalidate challenge; unavailable and blocked records ca
 });
 test("verified phone enrollment creates one account; sessions cannot access other records; PIN reset invalidates prior session",()=>{
  const {state,officer}=fixture(),p=portal(state);p.allowNew=true;const c=reserveOtp(p,"+233244000091","source","activate","197364",key,now)!;finishOtp(p,c.id,true,now);const v=verifyOtp(p,c.id,"197364",key,now)!;
+ assert.throws(()=>accountSetup(state,{...v.challenge,status:"sent"},"hashed",{name:"Test Customer",branchId:"a",consent:true},now),/invalid or expired/);
  const account=accountSetup(state,v.challenge,"hashed",{name:"Test Customer",branchId:"a",consent:true},now);assert.equal(c.status,"used");assert.equal(findProof(p,c.id,v.proof,key,now),undefined);
  const session=newSession(p,account,key,now),own=authenticate(state,session,key,now)!;assert.equal(own.id,account.customerId);assert.equal(authenticate(state,"bad",key,now),undefined);
  const other=createCustomer(state,officer.id,{name:"Other Customer",phone:"0244000092",branchId:"a"});addMessage(state,other,"staff","Private other message",officer.id);addMessage(state,own,"customer","My question");
  assert.equal(customerView(state,own).messages.length,1);assert.ok(!JSON.stringify(customerView(state,own)).includes("Private other message"));assert.ok(!JSON.stringify(customerView(state,own)).includes("hashed"));
- own.portalBindingVerifiedAt=new Date(now).toISOString();const reset=reserveOtp(p,own.phone,"source","reset","432198",key,now+61000)!;finishOtp(p,reset.id,true,now+61000);verifyOtp(p,reset.id,"432198",key,now+61000);accountSetup(state,reset,"newHash",{name:"",branchId:"",consent:false},now+61000);assert.equal(authenticate(state,session,key,now+61000),undefined);
+ const reset=reserveOtp(p,own.phone,"source","reset","432198",key,now+61000)!;finishOtp(p,reset.id,true,now+61000);verifyOtp(p,reset.id,"432198",key,now+61000);accountSetup(state,reset,"newHash",{name:"",branchId:"",consent:false},now+61000);assert.equal(authenticate(state,session,key,now+61000),undefined);
  const next=newSession(p,account,key,now+61000);own.portalBlocked=true;assert.equal(authenticate(state,next,key,now+61000),undefined);
 });
 test("requests require verified evidence and real policy bounds; branch-scoped support and staff changes",()=>{
  const {state,admin,officer,other}=fixture(),p=portal(state);const c=createCustomer(state,officer.id,{name:"Test Customer",phone:"0244000091",branchId:"a"});requestKyc(state,c);
  assert.throws(()=>requestLoan(state,c,{productId:"x"}),/verified identity/);
- p.kyc[0].status="verified";p.firstLoanLimitPesewas=80000;state.products.push({...blankProduct("TEST"),id:"x",name:"Test",status:"approved",pricingVerified:true,minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6});
+ Object.assign(p.kyc[0],{status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedAt:new Date(now).toISOString(),verifiedBy:admin.id});p.firstLoanLimitPesewas=80000;state.products.push({...blankProduct("TEST"),id:"x",name:"Test",status:"approved",pricingVerified:true,minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6});
  state.businessPolicies.push({id:"pol",version:1,status:"approved",proposedBy:admin.id,createdAt:new Date().toISOString(),minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6} as any);
  assert.throws(()=>requestLoan(state,c,{productId:"x",principalPesewas:100001,termMonths:2,purpose:"Stock"}),/eligible/);
  const r=requestLoan(state,c,{productId:"x",principalPesewas:50000,termMonths:2,purpose:"Stock"});assert.equal(r.status,"new");assert.throws(()=>requestLoan(state,c,{productId:"x",principalPesewas:50000,termMonths:2,purpose:"Stock"}),/current application/);

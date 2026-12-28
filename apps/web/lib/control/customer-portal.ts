@@ -49,12 +49,14 @@ export function authenticate(state:ControlState,raw:string,key:Buffer,now:number
  return state.customers.find(c=>c.id===session.customerId&&c.active&&!c.portalBlocked);
 }
 export function accountSetup(state:ControlState,challenge:Challenge,pinHash:string,details:{name:string;branchId:string;consent:boolean},now:number){
- const data=portal(state),matches=state.customers.filter(c=>c.phone===challenge.phone);
+ const data=portal(state);
+ if(challenge.status!=="verified"||challenge.expiresAt<=now||!challenge.proofHash||!data.challenges.includes(challenge))throw new Error("Verification is invalid or expired.");
+ const matches=state.customers.filter(c=>c.phone===challenge.phone);
  let customer=matches.find(c=>c.active);
  if(matches.length>1||matches.length&&(!customer||customer.portalBlocked))throw new Error("Contact Blue Spark to confirm your account.");
  if(customer){
   // A pre-existing record must be bound to this phone by an authorized staff member using verified evidence.
-  if(!customer.portalBindingVerifiedAt)throw new Error("Contact Blue Spark to confirm your identity before activating this account.");
+  if(!customer.portalBindingVerifiedAt&&!(customer.createdBy==="self-service"&&customer.privacyConsentAt&&data.accounts.some(a=>a.customerId===customer!.id)))throw new Error("Contact Blue Spark to confirm your identity before activating this account.");
  }else{
   if(challenge.intent!=="activate"||!data.allowNew)throw new Error("New registration is not available.");
   const name=details.name.trim().replace(/\s+/g," ");if(name.length<3||name.length>80||!details.consent)throw new Error("Enter your name and accept the privacy notice.");
@@ -63,6 +65,7 @@ export function accountSetup(state:ControlState,challenge:Challenge,pinHash:stri
   state.customers.push(customer);
  }
  let account=data.accounts.find(a=>a.customerId===customer!.id);
+ if(challenge.intent==="reset"&&!account)throw new Error("No account PIN exists. Use first-time activation.");
  if(account&&challenge.intent!=="reset")throw new Error("An account already has a PIN. Sign in or choose reset PIN.");
  if(!account){account={customerId:customer.id,pinHash,failed:0,lockedUntil:0,createdAt:now,version:token()};data.accounts.push(account);}
  else Object.assign(account,{pinHash,failed:0,lockedUntil:0,version:token()});
@@ -79,7 +82,7 @@ export function customerView(state:ControlState,customer:Customer){
  messages:data.messages.filter(m=>m.customerId===customer.id).map(({staffId,...m})=>m),activeRequest:active,score:{status:"insufficient_history",message:"Repayment history will be available after verified payments are recorded."},financialPosting:false};
 }
 export function requestLoan(state:ControlState,c:Customer,input:Record<string,unknown>){
- const data=portal(state);if(data.kyc.find(k=>k.customerId===c.id)?.status!=="verified")throw new Error("Complete verified identity checks before applying.");
+ const data=portal(state);if(!data.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.reference&&k.verifiedAt&&k.verifiedBy&&k.verifiedBy!==c.createdBy))throw new Error("Complete verified identity checks before applying.");
  if(customerView(state,c).activeRequest)throw new Error("Resolve your current application before applying again.");
  const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified);
  const policy=state.businessPolicies.find(p=>p.status==="approved");

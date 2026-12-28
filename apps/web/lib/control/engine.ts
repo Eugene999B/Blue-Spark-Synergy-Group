@@ -563,15 +563,16 @@ export function saveApplication(state:ControlState,actorId:string,input:Applicat
 export function submitApplication(state:ControlState,actorId:string,applicationId:string,canonical:CanonicalContract):void{
   const actor=requirePermission(state,actorId,"lending.originate");const app=state.applications.find(a=>a.id===applicationId);
   if(!app||app.status!=="draft"||app.originatedBy!==actor.id)throw new Error("You can only submit your own draft.");
-  const customer=state.customers.find(c=>c.id===app.customerId&&c.active);if(!customer?.identityReviewRef||!customer.identityReviewedBy)throw new Error("Independent identity evidence review is required.");
-  if(!state.customerPortal?.kyc.some(k=>k.customerId===customer.id&&k.status==="verified"))throw new Error("Verified customer identity is required.");
+  const customer=state.customers.find(c=>c.id===app.customerId&&c.active);
+  const verified=state.customerPortal?.kyc.find(k=>k.customerId===customer?.id&&k.status==="verified"&&k.reference&&k.verifiedBy&&k.verifiedAt);
+  if(!customer||!verified?.verifiedBy||verified.verifiedBy===customer.createdBy||verified.verifiedBy===actorId)throw new Error("Verified customer identity and independent evidence reviewer are required.");
   if(!app.incomeEvidenceRef||!app.guarantorEvidence||app.externalDebtPesewas===undefined)throw new Error("Income, debt and guarantor evidence are required.");
   const product=state.products.find(p=>p.id===app.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("The product is no longer approved. Choose a current product.");
   const businessPolicy=assertProductPolicy(state,product);
   if(app.guarantorEvidence.length<product.minGuarantors||app.guarantorEvidence.length>businessPolicy.maxGuarantors)throw new Error("Guarantor count is outside the current institution policy.");
   const price=priceProduct(product,app.principalPesewas,app.termMonths,app.monthlyIncomePesewas,canonical,app.externalDebtPesewas+existingCommitment(state,app.customerId,app.id));
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
-  app.updatedAt=new Date().toISOString();app.price=price;app.businessPolicyVersion=businessPolicy.version;app.identityReviewedBy=customer.identityReviewedBy;app.policy=structuredClone(product);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;
+  app.updatedAt=new Date().toISOString();app.price=price;app.businessPolicyVersion=businessPolicy.version;app.identityReviewedBy=verified.verifiedBy;app.policy=structuredClone(product);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;
   audit(state,actorId,"application.submit",product.code);
 }
 function decisionNote(reason:string){const note=reason.trim();if(note.length<5||note.length>240)throw new Error("Provide a reason (5–240 characters).");return note;}
@@ -720,7 +721,7 @@ export function publicState(state: ControlState, viewer: Staff) {
     roles: state.roles,
     businessPolicies: permissions.has("organization.write")||permissions.has("products.approve")||permissions.has("products.propose")||applicationRead ? state.businessPolicies : [],
     products: state.products.filter(p => p.status === "approved" || permissions.has("products.propose") || permissions.has("products.approve")),
-    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&c.identityReviewRef&&c.identityReviewedBy?"recorded":undefined,identityReviewedBy:applicationRead?c.identityReviewedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
+    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&state.customerPortal?.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.reference&&k.verifiedBy&&k.verifiedAt)?"verified":undefined,identityReviewedBy:applicationRead?state.customerPortal?.kyc.find(k=>k.customerId===c.id&&k.status==="verified")?.verifiedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
     applications: applicationRead ? state.applications.filter(a => branch(a.branchId) && (!permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || a.originatedBy===viewer.id)).map(a=>({...a,guarantorEvidence:a.guarantorEvidence?.map(g=>({...g,phone:maskPhone(g.phone)}))})) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],

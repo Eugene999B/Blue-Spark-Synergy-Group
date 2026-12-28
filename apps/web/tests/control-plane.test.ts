@@ -67,7 +67,9 @@ assert.throws(()=>saveApplication(state,manager.id,inputLoan,flatContract),/perm
 const application=saveApplication(state,officer.id,inputLoan,flatContract);
 assert.throws(()=>submitApplication(state,officer.id,application.id,flatContract),/Verified customer identity/);
 portal(state).kyc.push({customerId:customer.id,requestedAt:new Date().toISOString(),status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedBy:head.id,verifiedAt:new Date().toISOString()});
+recordIdentityReview(state,manager.id,customer.id,"REF-LEGACY");
 submitApplication(state,officer.id,application.id,flatContract);
+assert.equal(application.identityReviewedBy,head.id);
 assert.throws(()=>reviewApplication(state,officer.id,application.id,true),/permission/);
 reviewApplication(state,manager.id,application.id,false,"Verify purpose",true);
 assert.equal(application.status,"draft");
@@ -81,6 +83,9 @@ assert.throws(()=>decideApplication(state,head.id,application.id,true),/Head Off
 assert.throws(()=>cancelApplication(state,manager.id,application.id,"Cancel approved loan"),/different approver/);
 cancelApplication(state,head.id,application.id,"Customer withdrew before release");assert.equal(application.status,"cancelled");
 recordIdentityReview(state,manager.id,customer.id,"REF-002");
+// Legacy text references cannot overwrite the authoritative verified reviewer.
+assert.equal(portal(state).kyc[0].verifiedBy,head.id);
+portal(state).kyc[0].verifiedBy=manager.id;
 const escalated=saveApplication(state,officer.id,inputLoan,flatContract);submitApplication(state,officer.id,escalated.id,flatContract);reviewApplication(state,manager.id,escalated.id,true);assert.equal(escalated.status,"recommended");decideApplication(state,head.id,escalated.id,true);assert.equal(escalated.status,"approved");cancelApplication(state,manager.id,escalated.id,"Customer withdrew before release");assert.equal(escalated.status,"cancelled");
 const support=createStaff(state,admin.id,{name:"Support Agent",phone:"0554000133",roleId:"support",branchId:branch.id,password},"hash-support");
 assert.equal(publicState(state,support).applications.length,0);
