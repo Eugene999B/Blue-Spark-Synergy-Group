@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  addFirstAdministrator, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
+  addFirstAdministrator, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
   publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
@@ -32,6 +32,8 @@ let remaining=100000;
 const flatContract:CanonicalContract={quote:{principalPesewas:100000,interestPesewas:6000,repaymentPesewas:106000,netCashPesewas:98000,instalments:12,method:"FLAT"},schedule:Array.from({length:12},(_,i)=>{const payment=8833+(i<4?1:0),principal=payment-500;remaining-=principal;return {number:i+1,principalPesewas:principal,interestPesewas:500,paymentPesewas:payment,principalBalancePesewas:remaining};})};
 const priced = priceProduct(draft, 100_000, 3, 250_000,flatContract);
 assert.equal(priced.instalmentPesewas,8834);
+assert.equal(priced.monthlyCommitmentPesewas,4*8834);
+assert.equal(priced.effectiveRateBasis,"CONTRACT_YEAR_EXCLUDING_HELD_COLLATERAL");
 assert.equal(priced.schedule.reduce((sum,r)=>sum+r.paymentPesewas,0),priced.repaymentPesewas);
 assert.equal(priced.totalCostPesewas,8000);
 assert.throws(()=>priceProduct(draft,100000,3,250000,{...flatContract,schedule:flatContract.schedule.slice(1)}),/inconsistent/);
@@ -46,8 +48,8 @@ assert.equal(second.status, "suspended");
 assert.throws(() => setStaffStatus(state, admin.id, admin.id, "suspended"), /own account/);
 const customer = createCustomer(state, officer.id, { name: "Akua Mensah", phone: "0244000091", branchId: branch.id });
 const manager = createStaff(state, admin.id, { name: "Kojo Asare", phone: "0504000092", roleId: "manager", branchId: branch.id, password }, "hash-manager");
-assert.throws(()=>recordIdentityReview(state,officer.id,customer.id,"REF-001"),/permission/);
-recordIdentityReview(state,manager.id,customer.id,"REF-001");
+assert.throws(()=>recordIdentityReview(state,officer.id,customer.id,"REF-001"),/Independent/);
+recordIdentityReview(state,head.id,customer.id,"REF-001");
 const inputLoan={customerId:customer.id,productId:draft.id,principalPesewas:100000,termMonths:3,purpose:"Stock",guarantors:1,monthlyIncomePesewas:250000,externalDebtPesewas:0,incomeEvidenceRef:"INCOME-001",guarantorEvidence:[{name:"Test Guarantor",phone:"0554000132",consentRef:"CONSENT-001",liabilityPesewas:100000}]};
 assert.throws(()=>saveApplication(state,manager.id,inputLoan,flatContract),/permission/);
 const application=saveApplication(state,officer.id,inputLoan,flatContract);
@@ -62,9 +64,14 @@ assert.equal(application.price?.schedule.length,12);
 assert.equal(application.policy?.rateBasis,"ANNUAL");
 assert.throws(()=>setCustomerActive(state,officer.id,customer.id,false),/Resolve/);
 assert.throws(()=>decideApplication(state,head.id,application.id,true),/Head Office only/);
+assert.throws(()=>cancelApplication(state,manager.id,application.id,"Cancel approved loan"),/different approver/);
+cancelApplication(state,head.id,application.id,"Customer withdrew before release");assert.equal(application.status,"cancelled");
+recordIdentityReview(state,manager.id,customer.id,"REF-002");
+const escalated=saveApplication(state,officer.id,inputLoan,flatContract);submitApplication(state,officer.id,escalated.id,flatContract);reviewApplication(state,manager.id,escalated.id,true);assert.equal(escalated.status,"recommended");decideApplication(state,head.id,escalated.id,true);assert.equal(escalated.status,"approved");cancelApplication(state,manager.id,escalated.id,"Customer withdrew before release");assert.equal(escalated.status,"cancelled");
 const support=createStaff(state,admin.id,{name:"Support Agent",phone:"0554000133",roleId:"support",branchId:branch.id,password},"hash-support");
 assert.equal(publicState(state,support).applications.length,0);
 assert.ok(!JSON.stringify(publicState(state,admin)).includes("hash-admin"));
+assert.throws(()=>saveProduct(state,officer.id,{...blankProduct("RD-00"),method:"REDUCING",rateBasis:"FOR_THE_TERM",annualRatePercent:"20"}),/annual rate/);
 const reducing=saveProduct(state,officer.id,{...blankProduct("RD-01"),method:"REDUCING",frequency:"MONTHLY",minTermMonths:1,maxTermMonths:1});
 submitProduct(state,officer.id,reducing.id);decideProduct(state,head.id,reducing.id,true,true);
 const reducingContract:CanonicalContract={quote:{principalPesewas:100000,interestPesewas:2000,repaymentPesewas:102000,netCashPesewas:98000,instalments:1,method:"REDUCING"},schedule:[{number:1,principalPesewas:100000,interestPesewas:2000,paymentPesewas:102000,principalBalancePesewas:0}]};
@@ -104,7 +111,7 @@ finishStaffInvite(state,exp.id,true,now+1);
 assert.equal(inviteStatus(exp,now+INVITE_LIFETIME_MS),"expired");
 assert.throws(()=>acceptStaffInvite(state,hashB,exp.phone,password,"new",now+INVITE_LIFETIME_MS),/invalid or expired/);
 const rev=reserveStaffInvite(state,admin.id,{...input,phone:"0554000023"},hashC,now);
-finishStaffInvite(state,rev.id,true,now+1);revokeStaffInvite(state,admin.id,rev.id);
+revokeStaffInvite(state,admin.id,rev.id);assert.equal(finishStaffInvite(state,rev.id,true,now+1),false);
 assert.throws(()=>acceptStaffInvite(state,hashC,rev.phone,password,"new",now+2),/invalid or expired/);
 const recovery=reserveStaffRecovery(state,newAdmin.phone,hashD,now)!;assert.equal(recovery.expiresAt-now,RECOVERY_LIFETIME_MS);
 finishStaffRecovery(state,recovery.id,true,now+1);acceptStaffRecovery(state,hashD,newAdmin.phone,password,"new-hash",now+2);
@@ -124,3 +131,9 @@ assert.equal(publishedCompany(state).contact?.email,org.publicEmail);
 assert.ok(!JSON.stringify(publishedCompany(state)).includes(org.registrationNumber));
 saveOrganization(state,admin.id,{...org,publishContact:false});
 assert.equal(publishedCompany(state).contact,null);
+
+const setupEnv={RAILWAY_SERVICE_NAME:"blue-spark-staff",BLUE_SPARK_DATABASE_URL:"postgresql://db.railway.internal:5432/db",BLUE_SPARK_CONTROL_KEY:Buffer.alloc(32).toString("base64"),BLUE_SPARK_SETUP_TOKEN:"a".repeat(64),BLUE_SPARK_SETUP_PHONE:"0244000001"};
+assert.equal(setupAllowedForEnvironment(setupEnv),true);
+assert.equal(setupAllowedForEnvironment({...setupEnv,RAILWAY_SERVICE_NAME:"blue-spark-web"}),false);
+assert.equal(setupAllowedForEnvironment({...setupEnv,BLUE_SPARK_DATABASE_URL:"postgresql://public.example/db"}),false);
+assert.equal(setupAllowedForEnvironment({...setupEnv,BLUE_SPARK_SETUP_TOKEN:""}),false);

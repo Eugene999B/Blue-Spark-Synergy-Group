@@ -4,11 +4,11 @@ import {ArrowRight,ShieldCheck,CheckCircle2} from "lucide-react";
 import "../app/settings/settings.css";
 export default function StaffLinkForm({mode}:{mode:"invite"|"recovery"|"start"}){
  const [token,setToken]=useState("");const [phone,setPhone]=useState("");const [password,setPassword]=useState("");const [confirmPassword,setConfirm]=useState("");const [busy,setBusy]=useState(false);const [done,setDone]=useState(false);const [error,setError]=useState("");
- useEffect(()=>{if(mode!=="start"){let fragment=window.location.hash.slice(1);if(/^[a-f0-9]{64}$/.test(fragment))setToken(fragment);window.history.replaceState(null,"",window.location.pathname);}},[mode]);
+ useEffect(()=>{if(mode!=="start"){let fragment=window.location.hash.slice(1);if(/^[a-f0-9]{64}$/.test(fragment))setToken(fragment);}},[mode]);
  async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{
   const endpoint=mode==="start"?"staff/recovery/start":mode==="invite"?"staff/invite/accept":"staff/recovery/accept";
   const response=await fetch("/api/control/"+endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({phone,token,password,confirmPassword}),cache:"no-store"});
-  const data=await response.json();if(!response.ok)throw Error(data.error||"Request failed");setDone(true);setPassword("");setConfirm("");setToken("");
+  const data=await response.json();if(!response.ok)throw Error(data.error||"Request failed");if(mode!=="start")window.history.replaceState(null,"",window.location.pathname);setDone(true);setPassword("");setConfirm("");setToken("");
  }catch(e){setError(e instanceof Error?e.message:"Request failed");}finally{setBusy(false);}}
  const title=mode==="invite"?"Activate your staff account":mode==="start"?"Reset your password":"Choose a new password";
  return <main className="bs-auth-page"><aside className="bs-auth-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><div><ShieldCheck size={32}/><h2>Secure staff access</h2><p>Blue Spark Synergy Group</p></div></aside><section className="bs-auth-content"><div className="bs-auth-panel"><a className="bs-auth-back" href="/settings">← Staff sign in</a><h1>{title}</h1>

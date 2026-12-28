@@ -46,7 +46,12 @@ class LoanQuoteServiceTest {
         assertEquals(50_000L,annual.interestPesewas)
         assertEquals(200_000L,term.interestPesewas)
     }
-    @Test fun `reducing contract has positive interest and balances`() {
+    @Test fun `reducing term rate is rejected until policy confirmed`() {
+        val r=QuoteRequest(100_000L,"20",12,PaymentFrequency.MONTHLY,LoanMethod.FLAT,0,0,0,0,RateBasis.FOR_THE_TERM)
+        assertEquals(20_000L,engine.calculate(r).interestPesewas)
+        assertFailsWith<IllegalArgumentException> { engine.calculate(r.copy(method=LoanMethod.REDUCING)) }
+    }
+    @Test fun `reducing contract has positive interest and balances`()  {
         val r=request(method=LoanMethod.REDUCING)
         val quote=engine.calculate(r)
         val schedule=RepaymentScheduleEngine(engine).generate(r,java.time.LocalDate.of(2026,1,1))

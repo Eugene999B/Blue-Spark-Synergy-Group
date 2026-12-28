@@ -36,6 +36,7 @@ data class QuoteResponse(
 /** Pure calculation. May not approve a loan, post a payment, or modify a customer balance. */
 class LoanQuoteService {
     fun periodRate(request: QuoteRequest): BigDecimal {
+        require(request.method != LoanMethod.REDUCING || request.rateBasis != RateBasis.FOR_THE_TERM) { "Reducing balance requires an annual rate until term-rate policy is confirmed" }
         val periods = if (request.frequency == PaymentFrequency.WEEKLY) request.termMonths * 4 else request.termMonths
         val divisor = if (request.rateBasis == RateBasis.FOR_THE_TERM) BigDecimal.valueOf(periods.toLong())
             else if (request.frequency == PaymentFrequency.WEEKLY) BigDecimal("48") else BigDecimal("12")

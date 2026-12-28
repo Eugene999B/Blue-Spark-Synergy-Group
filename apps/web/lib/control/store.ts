@@ -21,6 +21,22 @@ export function locked<T>(work: (state: ControlState) => Promise<T> | T): Promis
   chain = run.then(() => undefined, () => undefined);
   return run;
 }
+/** Snapshot for read-only requests and optimistic pricing outside write transactions. */
+export async function readControl<T>(work:(state:ControlState)=>T|Promise<T>):Promise<T>{
+  const url=process.env.BLUE_SPARK_DATABASE_URL;
+  if(!url){
+    if(process.env.RAILWAY_SERVICE_NAME||process.env.NODE_ENV==="production"&&process.env.BLUE_SPARK_LOCAL_TEST!=="true")throw new Error("Institution database is unavailable.");
+    return work(await load());
+  }
+  const {Client}=await import("pg");const client=new Client({connectionString:url,connectionTimeoutMillis:5000});
+  await client.connect();
+  try{
+    const table=await client.query<{exists:boolean}>("select to_regclass('bluespark_control') is not null as exists");
+    if(!table.rows[0]?.exists)return work(emptyState());
+    const result=await client.query<{document:ControlState}>("select document from bluespark_control where id=1");
+    return work(result.rows[0]?normalize(result.rows[0].document):emptyState());
+  }finally{await client.end();}
+}
 export function dummyPasswordHash(): Promise<string> {
   dummyHashPromise ??= hashPassword("not-a-real-password");
   return dummyHashPromise;
@@ -94,7 +110,7 @@ function normalize(parsed: ControlState): ControlState {
     audit: parsed.audit || [],
     invites: (parsed.invites || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
     recoveries: (parsed.recoveries || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
-    products:(parsed.products||[]).map(p=>({...p,rateBasis:p.rateBasis||"ANNUAL",pricingVerified:p.pricingVerified===true})),
+    products:(parsed.products||[]).map(p=>({...p,rateBasis:p.rateBasis||"ANNUAL",pricingVerified:p.pricingVerified===true&&!(p.method==="REDUCING"&&p.rateBasis==="FOR_THE_TERM")})),
     roles: parsed.roles?.length ? parsed.roles.map(r=>r.system?base.roles.find(x=>x.id===r.id)||r:{...r,permissions:r.permissions.includes("lending.originate")?r.permissions.filter(p=>p!=="lending.branch_review"&&p!=="lending.head_office"):r.permissions}) : base.roles
   };
 }

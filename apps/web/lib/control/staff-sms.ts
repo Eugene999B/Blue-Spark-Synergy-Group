@@ -8,7 +8,8 @@ export async function sendStaffLink(phone:string, token:string, purpose:"invite"
   const path=purpose==="invite"?"/staff/invitation":"/staff/reset-password";
   // Use a fixed origin and fragment: browser access logs and server referers never receive the token.
   const link=STAFF_ORIGIN+path+"#"+token;
-  const message=purpose==="invite"?"Blue Spark: activate your staff account within 4 hours. "+link:"Blue Spark: reset your staff password within 15 minutes. "+link;
+  const message=purpose==="invite"?"Activate (4h): "+link:"Reset (15m): "+link;
+  if(message.length>160)return false;
   try {
     const response=await fetch("https://sms.arkesel.com/api/v2/sms/send",{method:"POST",headers:{"api-key":process.env.BLUE_SPARK_ARKESEL_API_KEY!,"content-type":"application/json"},body:JSON.stringify({sender:process.env.BLUE_SPARK_ARKESEL_SENDER_ID,message,recipients:[phone]}),signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});
     if(!response.ok)return false;

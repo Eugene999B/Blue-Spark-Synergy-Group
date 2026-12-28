@@ -44,7 +44,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   const can=(permission:Permission)=>!!state?.viewer?.permissions.includes(permission);
   const visible=tabs.filter(item=>!item.need||can(item.need)||(item.key==="products"&&can("products.approve"))||(item.key==="audit"&&can("audit.read")));
   if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading settings…"}</p></main>;
-  if(!state.viewer)return <Gate onDone={reload}/>;
+  if(!state.viewer)return !state.ready&&state.setupAvailable?<SetupGate onDone={reload}/>:<Gate onDone={reload}/>;
   if(state.viewer.mustChangePassword)return <PasswordGate onDone={reload}/>;
   return <main className="bs-workspace">
     <aside className="bs-side">
@@ -70,6 +70,12 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
       </section>
     </div></div>
   </main>;
+}
+function SetupGate({onDone}:{onDone:()=>Promise<unknown>}){
+ const [form,setForm]=useState({name:"",phone:"",setupToken:"",password:"",confirm:""}),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ return <main className="bs-auth-page"><aside className="bs-auth-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><div><ShieldCheck size={32}/><h2>Institution setup</h2></div></aside><section className="bs-auth-content"><div className="bs-auth-panel"><h1>First administrator</h1><form className="bs-auth-form" onSubmit={async e=>{e.preventDefault();setError("");if(form.password!==form.confirm){setError("Passwords must match.");return;}setBusy(true);try{await call("setup",form);await onDone();}catch(e){setError(e instanceof Error?e.message:"Setup failed");}finally{setBusy(false);}}}>
+ {([["name","Full name","text"],["phone","Owner mobile number","tel"],["setupToken","One-time setup token","password"],["password","New password","password"],["confirm","Confirm password","password"]] as const).map(([key,label,type])=><label key={key}>{label}<input required type={type} autoComplete={key==="password"||key==="confirm"?"new-password":"off"} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
+ {error&&<p role="alert" className="calc-error">{error}</p>}<button className="st-primary" disabled={busy}>{busy?"Setting up…":"Create first administrator"}</button></form></div></section></main>;
 }
 function Gate({onDone}:{onDone:()=>Promise<unknown>}){
   const [form,setForm]=useState({phone:"",password:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);
@@ -141,7 +147,7 @@ function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;
         <label><span>Maximum months</span><input value={product.maxTermMonths} onChange={e=>set("maxTermMonths",Number(e.target.value))} inputMode="numeric"/></label>
         <label><span>Minimum principal GHS</span><input value={(product.minPrincipalPesewas/100).toString()} onChange={e=>set("minPrincipalPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Maximum principal GHS</span><input value={(product.maxPrincipalPesewas/100).toString()} onChange={e=>set("maxPrincipalPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
- <label><span>Rate applies to</span><select required value={product.rateBasis} onChange={e=>set("rateBasis",e.target.value as Product["rateBasis"])}><option value="ANNUAL">Per year</option><option value="FOR_THE_TERM">Entire loan term</option></select></label>
+ <label><span>Rate applies to</span><select required value={product.rateBasis} onChange={e=>set("rateBasis",e.target.value as Product["rateBasis"])}><option value="ANNUAL">Per year</option><option value="FOR_THE_TERM" disabled={product.method==="REDUCING"}>Entire loan term</option></select></label>
  </div>}
  {step===1&&<div className="st-fields">        <label><span>Branch can approve up to GHS</span><input value={(product.branchApprovalLimitPesewas/100).toString()} onChange={e=>set("branchApprovalLimitPesewas",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
         <label><span>Max instalment of income %</span><input value={(product.maxInstallmentToIncomeBps/100).toString()} onChange={e=>set("maxInstallmentToIncomeBps",Math.round(Number(e.target.value||0)*100))} inputMode="decimal"/></label>
@@ -165,7 +171,7 @@ function ProductForm({state,canPropose,canApprove,onSaved,onError}:{state:State;
  {item.status==="pending"&&canApprove&&<><button type="button" disabled={busy} onClick={()=>{setReviewId(item.id);void getPreview(item,item.minPrincipalPesewas,item.minTermMonths,0);}}>Review pricing</button><button className="st-primary" type="button" disabled={reviewId!==item.id||!preview||busy} onClick={async()=>{setBusy(true);try{await call("products/decide",{id:item.id,approve:true});await onSaved("Product validated and approved.");setReviewId("");setPreview(null);}catch(e){onError(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}}}>Approve</button><button type="button" onClick={async()=>{try{await call("products/decide",{id:item.id,approve:false});await onSaved("Returned to draft.");}catch(e){onError(e instanceof Error?e.message:"Request failed");}}}>Return</button></>}</div>
  {reviewId===item.id&&preview&&<PriceSummary preview={preview}/>}</article>)}{!state.products.length&&<p className="bs-help">No products yet. Create the first product and request independent approval.</p>}</div></div>;
 }
-function PriceSummary({preview}:{preview:PriceResult}){return <div><div className="st-readiness">{[["Cash customer receives",money(preview.netBeforeOldLoanPesewas)],["Total repayment",money(preview.repaymentPesewas)],["Interest",money(preview.interestPesewas)],["Processing fee",money(preview.processingFeePesewas)],["Collateral held",money(preview.collateralPesewas)],["Total interest and fees",money(preview.totalCostPesewas)],["Maximum instalment",money(preview.instalmentPesewas)],["Effective annual cash-flow cost",preview.effectiveAnnualRatePercent===null?"Outside display range":preview.effectiveAnnualRatePercent+"%"]].map(([label,value])=><div key={label}><strong>{label}</strong><span>{value}</span></div>)}</div><p className="bs-help">Not a regulated APR; no future collateral refund assumed. {preview.instalments} instalments. {preview.approvalChain.join(" → ")}</p>{!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}</div>;}
+function PriceSummary({preview}:{preview:PriceResult}){return <div><div className="st-readiness">{[["Cash customer receives",money(preview.netBeforeOldLoanPesewas)],["Total repayment",money(preview.repaymentPesewas)],["Interest",money(preview.interestPesewas)],["Processing fee",money(preview.processingFeePesewas)],["Collateral held",money(preview.collateralPesewas)],["Total interest and fees",money(preview.totalCostPesewas)],["Maximum instalment",money(preview.instalmentPesewas)],["Illustrative annualised financing cost",preview.effectiveRateBasis&&preview.effectiveAnnualRatePercent!==null?preview.effectiveAnnualRatePercent+"%":"Not available"]].map(([label,value])=><div key={label}><strong>{label}</strong><span>{value}</span></div>)}</div><p className="bs-help">Not a regulated APR. Refundable collateral is excluded from financing cost; return is subject to settlement. {preview.instalments} instalments. {preview.approvalChain.join(" → ")}</p>{!preview.eligible&&<p className="calc-error">{preview.reasons.join(" ")}</p>}</div>;}
 function RoleForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [name,setName]=useState("");const [description,setDescription]=useState("");
   const [permissions,setPermissions]=useState<Permission[]>([]);
@@ -185,7 +191,7 @@ function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;on
  const needsBranch=role&&!role.permissions.includes("scope.all")&&role.id!=="super";
  const roleName=(id:string)=>state.roles.find(r=>r.id===id)?.name||id;
  const matches=(name:string,phone:string)=>[name,phone].some(v=>v.toLowerCase().includes(search.toLowerCase()));
- const status=(v:string)=><span className={"bs-status "+(v==="active"||v==="accepted"?"active":v==="sent"||v==="sending"?"pending":"")}>{v==="sent"?"Awaiting activation":v}</span>;
+ const status=(v:string)=><span className={"bs-status "+(v==="active"||v==="accepted"?"active":v==="sent"||v==="sending"?"pending":"")}>{v==="sent"?"Awaiting activation":v==="sending"?"Sending — revoke if stuck":v}</span>;
  async function invite(e:FormEvent){e.preventDefault();setBusy(true);try{await call("staff/invite",{...form,branchId:needsBranch?form.branchId:null});setForm({...form,name:"",phone:"",currentPassword:""});await onSaved("Invitation sent. It expires in four hours.");}catch(e){onError(e instanceof Error?e.message:"Invitation failed");}finally{setBusy(false);}}
  return <div><div className="bs-section-head"><div><h2>Staff and administrators</h2><p>Invite staff to create their own passwords.</p></div><span className={"bs-status "+(state.smsEnabled?"active":"")}>{state.smsEnabled?"SMS configured":"SMS not connected"}</span></div>
  <form className="bs-invite-form" onSubmit={invite}><h3><Send size={18}/> New invitation</h3><div className="st-fields">

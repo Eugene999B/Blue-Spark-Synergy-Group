@@ -3,11 +3,11 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import { staffSmsConfigured, sendStaffLink } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
-import { createCustomer, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput } from "../../../../lib/control/engine";
+import { createCustomer, cancelApplication, setupAllowedForEnvironment, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
 import { isIP } from "node:net";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
-import { dummyPasswordHash, hashPassword, locked, verifyPassword } from "../../../../lib/control/store";
+import { dummyPasswordHash, hashPassword, locked, readControl, verifyPassword } from "../../../../lib/control/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -49,7 +49,7 @@ function originOk(request: Request): boolean {
   try { return new URL(origin).host === host; } catch { return false; }
 }
 function setupConfigured(): boolean {
-  return !process.env.RAILWAY_SERVICE_NAME && process.env.BLUE_SPARK_LOCAL_TEST==="true" && /^[a-f0-9]{64}$/.test(process.env.BLUE_SPARK_SETUP_TOKEN || "") && !!process.env.BLUE_SPARK_SETUP_PHONE;
+  return setupAllowedForEnvironment(process.env);
 }
 function setupAuthorized(body: Record<string, unknown>): boolean {
   if (!setupConfigured()) return false;
@@ -70,7 +70,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
   const name = path.join("/");
   if (name !== "state" && name !== "session") return json({ error: "Not found" }, 404);
   try {
-    return await locked(async state => {
+    return await readControl(async state => {
       const staff = await sessionStaff(state);
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
@@ -89,11 +89,13 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   try {
     const body = await readBody(request);
     if (name === "setup") {
-      if(process.env.RAILWAY_SERVICE_NAME || process.env.BLUE_SPARK_LOCAL_TEST!=="true")return json({error:"Not found"},404);
+      if(!setupConfigured())return json({error:"Administrator setup is not authorized."},403);
       limit("setup:" + clientSource(request));
       if (!setupAuthorized(body)) return json({ error: "Administrator setup is not authorized." }, 403);
       return await locked(async state => {
+        if(state.staff.length!==0)return json({error:"Administrator setup is closed."},403);
         const password = String(body.password || "");
+        if(password.length>200)return json({error:"Password is too long."},400);
         const staff = addFirstAdministrator(state, { name: String(body.name || ""), phone: String(body.phone || ""), password }, await hashPassword(password));
         const token = seal(staff, state.security.sessionMinutes, false);
         return json({ ok: true }, 200, cookie(token, state.security.sessionMinutes));
@@ -111,8 +113,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null},tokenHash,Date.now());
       });
       const sent=await sendStaffLink(invite.phone,token,"invite");
-      await locked(state=>finishStaffInvite(state,invite.id,sent,Date.now()));
-      return sent?json({ok:true,id:invite.id,expiresAt:invite.expiresAt}):json({error:"SMS was not accepted. No account was created. Try again after checking the SMS service."},502);
+      const activated=await locked(state=>finishStaffInvite(state,invite.id,sent,Date.now()));
+      if(sent&&!activated)return json({error:"Invitation is no longer active. Review the invitation list."},409);
+      return activated?json({ok:true,id:invite.id,expiresAt:invite.expiresAt}):json({error:"SMS was not accepted. No account was created. Try again after checking the SMS service."},502);
     }
     if(name==="staff/invite/revoke"){
       return await locked(async state=>{const staff=await actor(state);revokeStaffInvite(state,staff.id,String(body.id||""));return json({ok:true});});
@@ -185,6 +188,41 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         return json({ ok: true }, 200, cookie(token, state.security.sessionMinutes));
       });
     }
+    // Network pricing is deliberately outside the institution write lock.
+    // Reauthorize and compare the priced version before committing.
+    if(name==="products/preview"){
+      const staff=await readControl(async state=>{const viewer=await actor(state);if(!permissionsOf(state,viewer).some(p=>["products.propose","products.approve","lending.quote","lending.originate"].includes(p)))throw new Error("Not authorized");return viewer;});
+      limit("pricing:"+staff.id);const product=body.product as Product;const principal=Number(body.principalPesewas),term=Number(body.termMonths),income=Number(body.incomePesewas||0);
+      return json(priceProduct(product,principal,term,income,await canonicalContract(product,principal,term)));
+    }
+    if(name==="products/decide"){
+      const id=String(body.id||""),approve=body.approve===true;
+      const checked=await readControl(async state=>{const staff=await actor(state);const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id)throw new Error("Independent product approver required.");return {product,staffId:staff.id};});
+      if(approve)await validateProductSchedules(checked.product);
+      return await locked(async state=>{const staff=await actor(state);const current=state.products.find(p=>p.id===id);if(staff.id!==checked.staffId||JSON.stringify(current)!==JSON.stringify(checked.product))throw new Error("Product changed while pricing. Review again.");decideProduct(state,staff.id,id,approve,approve);return json({ok:true});});
+    }
+    if(name==="applications"||name==="applications/submit"){
+      if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")return json({error:"Customer onboarding and lending are not enabled."},403);
+      const input:ApplicationInput={id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
+
+      const checked=await readControl(async state=>{
+        const staff=await actor(state);if(!permissionsOf(state,staff).includes("lending.originate"))throw new Error("Not authorized");
+        const id=name==="applications/submit"?String(body.id||""):input.id;
+        const app=id?state.applications.find(a=>a.id===id&&a.status==="draft"&&a.originatedBy===staff.id):undefined;
+        if(id&&!app)throw new Error("Only your own draft may be changed.");
+        const target=name==="applications/submit"?app:input;if(!target)throw new Error("Draft not found.");
+        const product=state.products.find(p=>p.id===target.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a verified approved product.");
+        return {product,app,target,staffId:staff.id};
+      });
+      const contract=await canonicalContract(checked.product,checked.target.principalPesewas,checked.target.termMonths);
+      return locked(async state=>{
+        const staff=await actor(state);if(staff.id!==checked.staffId)throw new Error("Sign in again.");
+        if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding and lending are not enabled.");
+        if(JSON.stringify(state.products.find(p=>p.id===checked.product.id))!==JSON.stringify(checked.product)||checked.app&&JSON.stringify(state.applications.find(a=>a.id===checked.app?.id))!==JSON.stringify(checked.app))throw new Error("File or product changed while pricing. Review again.");
+        if(name==="applications/submit"){submitApplication(state,staff.id,checked.app!.id,contract);return json({ok:true});}
+        const application=saveApplication(state,staff.id,input,contract);return json({ok:true,id:application.id});
+      });
+    }
     return await locked(async state => {
       const staff = await actor(state);
       if ((name === "customers" || name.startsWith("customers/") || name === "applications" || name.startsWith("applications/")) && process.env.REAL_CUSTOMER_DATA_ENABLED !== "true") return json({ error: "Customer onboarding and lending are not enabled." }, 403);
@@ -196,24 +234,13 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "roles/update") { updateRole(state, staff.id, String(body.id || ""), (body.permissions as Permission[]) || []); return json({ ok: true }); }
       if (name === "staff") return json({error:"Use a staff invitation."},410);
       if (name === "staff/status") { setStaffStatus(state, staff.id, String(body.id || ""), body.status === "suspended" ? "suspended" : "active"); return json({ ok: true }); }
-      if(name==="products/preview"){ if(!permissionsOf(state,staff).some(p=>p==="products.propose"||p==="products.approve"||p==="lending.quote"||p==="lending.originate"))return json({error:"Not authorized"},403);limit("pricing:"+staff.id);const product=body.product as Product;const principal=Number(body.principalPesewas),term=Number(body.termMonths),income=Number(body.incomePesewas||0);return json(priceProduct(product,principal,term,income,await canonicalContract(product,principal,term))); }
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
-      if (name === "products/decide") { const id=String(body.id||"");const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id)throw new Error("Independent product approver required.");const approve=body.approve===true;if(approve)await validateProductSchedules(product);decideProduct(state,staff.id,id,approve,approve);return json({ok:true}); }
+
       if (name === "customers") { const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") }); return json({ ok: true, id: customer.id }); }
       if(name==="customers/active"){setCustomerActive(state,staff.id,String(body.id||""),body.active===true);return json({ok:true});}
       if(name==="customers/identity-review"){recordIdentityReview(state,staff.id,String(body.id||""),String(body.reference||""));return json({ok:true});}
-      if(name==="applications"){
-        if(!permissionsOf(state,staff).includes("lending.originate"))return json({error:"Not authorized"},403);
-        const input:ApplicationInput={id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
-        const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a verified approved product.");
-        const application=saveApplication(state,staff.id,input,await canonicalContract(product,input.principalPesewas,input.termMonths));return json({ok:true,id:application.id});
-      }
-      if(name==="applications/submit"){
-        const app=state.applications.find(a=>a.id===String(body.id||"")&&a.status==="draft"&&a.originatedBy===staff.id);if(!app||!permissionsOf(state,staff).includes("lending.originate"))throw new Error("Only your own draft may be submitted.");
-        const product=state.products.find(p=>p.id===app.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Select a current approved product.");
-        submitApplication(state,staff.id,app.id,await canonicalContract(product,app.principalPesewas,app.termMonths));return json({ok:true});
-      }
+      if(name==="applications/cancel"){cancelApplication(state,staff.id,String(body.id||""),String(body.reason||""));return json({ok:true});}
       if(name==="applications/review"){reviewApplication(state,staff.id,String(body.id||""),body.recommend===true,String(body.reason||""),body.returnToOfficer===true);return json({ok:true});}
       if(name==="applications/decide"){decideApplication(state,staff.id,String(body.id||""),body.approve===true,String(body.reason||""),body.returnToOfficer===true);return json({ok:true});}
       return json({ error: "Not found" }, 404);
