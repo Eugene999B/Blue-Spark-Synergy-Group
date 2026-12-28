@@ -1,6 +1,6 @@
 import {notFound} from "next/navigation";
 import Desk from "../../desk/desk";
-const AVAILABLE = new Set(["customers","guarantors","applications","loans","approvals","disbursements","collections","arrears","collateral","reconciliation","analytics","documents","audit"]);
+const AVAILABLE = new Set(["customers","applications","approvals"]);
 export async function generateMetadata({params}:{params:Promise<{module:string}>}){
  const {module}=await params;return {title:"Blue Spark | "+(AVAILABLE.has(module)?module:"Workspace")};
 }

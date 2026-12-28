@@ -24,22 +24,23 @@ export default function Desk({module}:{module:string}){
   if(!state)return <main className="st-wrap"><p role={error?"alert":"status"}>{error||"Loading the register…"}</p></main>;
   if(!state.viewer||state.viewer.mustChangePassword)return <main className="st-wrap"><section className="st-work"><h1>Staff sign-in required</h1><p className="st-sub">Sign in with your staff account.</p><Link className="st-primary" href="/settings">Institution settings</Link></section></main>;
   const can=(permission:string)=>state.viewer!.permissions.includes(permission);
+  const records=module==="approvals"?state.applications.filter(a=>a.status==="submitted"||a.status==="recommended"):state.applications;
   const customerName=(id:string)=>state.customers.find(item=>item.id===id)?.name||"Customer";
   return <main className="st-wrap">
-    <header className="st-intro"><div><h1>{title(module)}</h1><p>{state.viewer.name}</p></div><Link href="/settings">Settings</Link></header>
-    <div className="st-safe"><p>Live release, collections and SMS are off. Approved applications are recorded, but no money moves.</p></div>
+    <header className="bs-desk-header"><a href="/settings"><img src="/logo-official.svg" alt="Blue Spark"/> <span>Blue Spark</span></a><nav><Link href="/settings">Dashboard</Link><Link href="/operations">Applications</Link><Link href="/workspace/customers">Customers</Link><Link href="/workspace/approvals">Approvals</Link></nav></header><div className="bs-section-head"><div><h1>{title(module)}</h1><p>{state.viewer.name}</p></div><span className="bs-status">Posting disabled</span></div>
+    {!state.customerOnboardingEnabled&&<p className="bs-help">Customer onboarding is not enabled.</p>}
     {error&&<p className="calc-error" role="alert">{error}</p>}
     {notice&&<p className="st-feedback" role="status">{notice}</p>}
     {state.customerOnboardingEnabled&&(module==="customers"||module==="applications")&&can("customers.write")&&<CustomerForm state={state} onDone={async message=>{await reload();setNotice(message);}} onError={setError}/>}
     {state.customerOnboardingEnabled&&module==="applications"&&can("lending.originate")&&<ApplicationForm state={state} onDone={async message=>{await reload();setNotice(message);}} onError={setError}/>}
     <div className="st-table-wrap"><table><thead><tr><th>Record</th><th>Detail</th><th>Status</th><th></th></tr></thead><tbody>
       {module==="customers"?state.customers.map(item=><tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.phone}</td><td>{item.active?"Active":"Inactive"}</td><td></td></tr>)
-      :state.applications.map(item=><tr key={item.id}><td><strong>{customerName(item.customerId)}</strong><small>{item.purpose}</small></td><td>{money(item.principalPesewas)} · {item.termMonths} months · fee {money(item.feePesewas)}</td><td>{item.status}</td><td>
-        {item.status==="draft"&&can("lending.originate")&&<button className="st-primary" type="button" onClick={()=>run(()=>call("applications/submit",{id:item.id}),reload,setNotice,setError,"Application submitted.")}>Submit</button>}
-        {item.status==="submitted"&&can("lending.branch_review")&&<><button className="st-primary" type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:true}),reload,setNotice,setError,"Branch decision recorded.")}>Approve or recommend</button><button type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:false}),reload,setNotice,setError,"Application declined.")}>Decline</button></>}
-        {item.status==="recommended"&&can("lending.head_office")&&<><button className="st-primary" type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:true}),reload,setNotice,setError,"Head Office approved it. Release stays off.")}>Approve</button><button type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:false}),reload,setNotice,setError,"Head Office declined it.")}>Decline</button></>}
+      :records.map(item=><tr key={item.id}><td><strong>{customerName(item.customerId)}</strong><small>{item.purpose}</small></td><td>{money(item.principalPesewas)} · {item.termMonths} months · fee {money(item.feePesewas)}</td><td>{item.status}</td><td>
+        {state.customerOnboardingEnabled&&item.status==="draft"&&can("lending.originate")&&<button className="st-primary" type="button" onClick={()=>run(()=>call("applications/submit",{id:item.id}),reload,setNotice,setError,"Application submitted.")}>Submit</button>}
+        {state.customerOnboardingEnabled&&item.status==="submitted"&&can("lending.branch_review")&&<><button className="st-primary" type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:true}),reload,setNotice,setError,"Branch decision recorded.")}>Approve or recommend</button><button type="button" onClick={()=>run(()=>call("applications/review",{id:item.id,recommend:false}),reload,setNotice,setError,"Application declined.")}>Decline</button></>}
+        {state.customerOnboardingEnabled&&item.status==="recommended"&&can("lending.head_office")&&<><button className="st-primary" type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:true}),reload,setNotice,setError,"Head Office approved it. Release stays off.")}>Approve</button><button type="button" onClick={()=>run(()=>call("applications/decide",{id:item.id,approve:false}),reload,setNotice,setError,"Head Office declined it.")}>Decline</button></>}
       </td></tr>)}
-      {((module==="customers"&&!state.customers.length)||(module!=="customers"&&!state.applications.length))&&<tr><td colSpan={4}>No records yet.</td></tr>}
+      {((module==="customers"&&!state.customers.length)||(module!=="customers"&&!records.length))&&<tr><td colSpan={4}>No records yet.</td></tr>}
     </tbody></table></div>
     {module!=="customers"&&module!=="applications"&&module!=="approvals"&&<p className="st-sub">This register uses the same applications. It does not invent balances, receipts or arrears.</p>}
   </main>;

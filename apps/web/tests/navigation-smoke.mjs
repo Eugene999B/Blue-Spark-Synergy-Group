@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 const base=process.env.BLUE_SPARK_TEST_URL||"http://127.0.0.1:3000";
 const request=(path,body,cookie)=>fetch(base+path,{redirect:"manual",method:body===undefined?"GET":"POST",headers:{...(body===undefined?{}:{"content-type":"application/json",origin:base}),...(cookie?{cookie}:{})},body:body===undefined?undefined:JSON.stringify(body)});
 const readState=async cookie=>{const r=await request("/api/control/state",undefined,cookie);assert.equal(r.status,200);return r.json()};
-for (const path of ["/","/settings","/operations","/customer/login"]) {
+for (const path of ["/","/settings","/operations","/customer/login","/staff/invitation","/staff/recovery","/staff/reset-password"]) {
  const r=await request(path);assert.equal(r.status,200,path);assert.equal(r.headers.get("x-frame-options"),"DENY");
 }
 assert.equal((await request("/api/exports")).status,404);
@@ -17,6 +17,9 @@ const cookie=setup.headers.get("set-cookie").split(";")[0];
 assert.ok(setup.headers.get("set-cookie").includes("HttpOnly"));
 const signedIn=await readState(cookie);assert.equal(signedIn.viewer.roleId,"super");assert.equal(signedIn.customers.length,0);assert.equal(signedIn.postingEnabled,false);
 assert.notEqual((await request("/api/control/setup",{...actor,setupToken:process.env.BLUE_SPARK_SETUP_TOKEN})).status,200);
+assert.equal((await request("/api/control/staff",{name:"Unwanted"},cookie)).status,410);
+assert.equal((await request("/api/control/staff/invite",{name:"Unwanted"},cookie)).status,503);
+assert.equal((await request("/api/control/staff/recovery/start",{phone:actor.phone})).status,503);
 assert.equal((await request("/api/control/customers",{name:"CI Only",phone:"0244000015",branchId:"missing"},cookie)).status,403);
 assert.equal((await request("/api/control/logout",{},cookie)).status,200);
 assert.equal((await readState(cookie)).viewer,null);

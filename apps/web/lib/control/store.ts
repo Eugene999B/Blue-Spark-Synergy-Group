@@ -81,6 +81,8 @@ function normalize(parsed: ControlState): ControlState {
     customers: parsed.customers || [],
     applications: parsed.applications || [],
     audit: parsed.audit || [],
+    invites: (parsed.invites || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
+    recoveries: (parsed.recoveries || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
     roles: parsed.roles?.length ? parsed.roles : base.roles
   };
 }

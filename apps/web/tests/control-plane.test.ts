@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  addFirstAdministrator, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
+  addFirstAdministrator, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, decideApplication, decideProduct, emptyState,
   flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
@@ -54,3 +54,35 @@ assert.equal(publicState(state,otherBranch).applications.length,0);
 assert.equal(publicState(state,otherBranch).staff.length,0);
 assert.equal(publicState(state,admin).customers.length,1);
 assert.throws(()=>createStaff(state,manager.id,{name:"Unsafe role",phone:"0244000022",roleId:"credit",branchId:branch.id,password},"hash-x"),/Super Administrator/);
+
+// Invitation is not an account until its accepted, one-time token is redeemed.
+const now=Date.now();
+const hashA="a".repeat(64),hashB="b".repeat(64),hashC="c".repeat(64),hashD="d".repeat(64);
+const before=state.staff.length;
+const input={name:"Invited Administrator",phone:"0554000021",roleId:"super",branchId:null};
+assert.throws(()=>reserveStaffInvite(state,officer.id,input,hashA,now),/permission|Administrator/);
+const invite=reserveStaffInvite(state,admin.id,input,hashA,now);
+assert.equal(invite.expiresAt-now,INVITE_LIFETIME_MS);
+assert.equal(state.staff.length,before);
+assert.throws(()=>acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now),/invalid or expired/);
+finishStaffInvite(state,invite.id,true,now+1);
+assert.throws(()=>acceptStaffInvite(state,hashA,"0554000022",password,"password-hash",now+2),/invalid or expired/);
+assert.throws(()=>reserveStaffInvite(state,admin.id,input,hashB,now+3),/unexpired/);
+const newAdmin=acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now+4);
+assert.equal(newAdmin.roleId,"super");assert.equal(newAdmin.mustChangePassword,false);
+assert.equal(invite.tokenHash,"");assert.equal(invite.status,"accepted");
+assert.throws(()=>acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now+5),/invalid or expired/);
+const exp=reserveStaffInvite(state,admin.id,{...input,phone:"0554000022"},hashB,now);
+finishStaffInvite(state,exp.id,true,now+1);
+assert.equal(inviteStatus(exp,now+INVITE_LIFETIME_MS),"expired");
+assert.throws(()=>acceptStaffInvite(state,hashB,exp.phone,password,"new",now+INVITE_LIFETIME_MS),/invalid or expired/);
+const rev=reserveStaffInvite(state,admin.id,{...input,phone:"0554000023"},hashC,now);
+finishStaffInvite(state,rev.id,true,now+1);revokeStaffInvite(state,admin.id,rev.id);
+assert.throws(()=>acceptStaffInvite(state,hashC,rev.phone,password,"new",now+2),/invalid or expired/);
+const recovery=reserveStaffRecovery(state,newAdmin.phone,hashD,now)!;assert.equal(recovery.expiresAt-now,RECOVERY_LIFETIME_MS);
+finishStaffRecovery(state,recovery.id,true,now+1);acceptStaffRecovery(state,hashD,newAdmin.phone,password,"new-hash",now+2);
+assert.equal(newAdmin.passwordHash,"new-hash");assert.ok(newAdmin.sessionVersion);
+assert.throws(()=>acceptStaffRecovery(state,hashD,newAdmin.phone,password,"new-hash",now+3),/invalid or expired/);
+assert.ok(publicState(state,admin).invites.every(i=>!("tokenHash" in i)));
+assert.equal(publicState(state,officer).invites.length,0);
+console.log("Invitation, expiry, revocation, password recovery and credential isolation passed.");

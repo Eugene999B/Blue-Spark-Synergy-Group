@@ -51,9 +51,12 @@ export interface Application {
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
 }
+export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted" | "expired";
+export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
+export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[];
+  staff: Staff[]; products: Product[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[];
 }
 export interface PriceResult {
   processingFeePesewas: number; collateralPesewas: number; riskPremiumPesewas: number;
@@ -82,7 +85,7 @@ export function emptyState(): ControlState {
       role("auditor", "Auditor", "Read-only evidence across branches.", ["audit.read","finance.read","reports.all","customers.read","scope.all"]),
       role("support", "Customer Support", "Profile and notice support. No credit approval.", ["customers.read","customers.support"])
     ],
-    staff: [], products: [], customers: [], applications: [], audit: []
+    staff: [], products: [], customers: [], applications: [], audit: [], invites: [], recoveries: []
   };
 }
 
@@ -229,6 +232,7 @@ export function createStaff(state: ControlState, actorId: string, input: { name:
   const phone = normalizePhone(input.phone);
   if (state.staff.some(s => s.phone === phone)) throw new Error("That phone number is already on the staff list.");
   checkPassword(input.password, state.security.passwordMinLength);
+  if (input.password.includes(phone.slice(-9))) throw new Error("Password must not contain the phone number.");
   const staff: Staff = { id: crypto.randomUUID(), name: cleanName(input.name), phone, roleId: role.id, branchId, status: "active", passwordHash, failedAttempts: 0, lockedUntil: null, mustChangePassword: true, createdBy: actorId };
   state.staff.push(staff);
   audit(state, actorId, "staff.create", role.name);
@@ -464,6 +468,82 @@ export function decideApplication(state: ControlState, actorId: string, applicat
   application.decidedBy = actor.id;
   audit(state, actorId, approve ? "application.approve" : "application.decline", "Head Office. Release is not enabled.");
 }
+export const INVITE_LIFETIME_MS = 4 * 60 * 60_000;
+export const RECOVERY_LIFETIME_MS = 15 * 60_000;
+function inviteAdmin(state: ControlState, actorId: string) {
+  const actor = requirePermission(state, actorId, "staff.grant_admin");
+  if (actor.roleId !== "super") throw new Error("Only a Super Administrator can invite staff.");
+  return actor;
+}
+export function inviteStatus(invite: StaffInvite | StaffRecovery, now: number): InviteStatus {
+  return (invite.status === "sending" || invite.status === "sent") && now >= invite.expiresAt ? "expired" : invite.status;
+}
+export function reserveStaffInvite(state: ControlState, actorId: string, input:{name:string;phone:string;roleId:string;branchId:string|null}, tokenHash:string, now:number): StaffInvite {
+  inviteAdmin(state, actorId);
+  const phone = normalizePhone(input.phone);
+  const name = cleanName(input.name);
+  if (state.staff.some(s => s.phone === phone)) throw new Error("This number already belongs to a staff account.");
+  const role = state.roles.find(r => r.id === input.roleId);
+  if (!role) throw new Error("Choose a role.");
+  const branchId = role.permissions.includes("scope.all") || role.id === "super" ? null : input.branchId;
+  if (branchId === null && !role.permissions.includes("scope.all") && role.id !== "super") throw new Error("Choose an active branch.");
+  if (branchId && !state.branches.some(b => b.id === branchId && b.active)) throw new Error("Choose an active branch.");
+  if (state.invites.some(i => i.phone === phone && ["sending","sent"].includes(inviteStatus(i,now)))) throw new Error("This number already has an unexpired invitation. Revoke it first.");
+  if (state.invites.filter(i=>i.phone===phone && now-i.issuedAt<86_400_000).length>=5 || state.invites.filter(i=>now-i.issuedAt<86_400_000).length>=30) throw new Error("Invitation limit reached. Try again later.");
+  if (!/^[a-f0-9]{64}$/.test(tokenHash)) throw new Error("Invalid invitation.");
+  const invite: StaffInvite = { id:crypto.randomUUID(), name, phone, roleId:role.id, branchId, issuedBy:actorId, issuedAt:now, expiresAt:now+INVITE_LIFETIME_MS, tokenHash, status:"sending" };
+  state.invites.push(invite);
+  audit(state, actorId, "staff.invite", role.name);
+  return invite;
+}
+export function finishStaffInvite(state: ControlState,id:string,accepted:boolean,now:number):void {
+  const invite=state.invites.find(i=>i.id===id);
+  if(!invite||invite.status!=="sending")return;
+  invite.status=accepted&&now<invite.expiresAt?"sent":"failed";
+  if(invite.status==="failed")invite.tokenHash="";
+  audit(state,invite.issuedBy,accepted&&invite.status==="sent"?"staff.invite_sent":"staff.invite_failed",invite.roleId);
+}
+export function revokeStaffInvite(state: ControlState,actorId:string,id:string):void {
+  inviteAdmin(state,actorId);
+  const invite=state.invites.find(i=>i.id===id);
+  if(!invite||!["sent","sending"].includes(invite.status))throw new Error("Invitation is not active.");
+  invite.status="revoked";invite.tokenHash="";
+  audit(state,actorId,"staff.invite_revoked",invite.roleId);
+}
+export function acceptStaffInvite(state:ControlState,tokenHash:string,phone:string,password:string,passwordHash:string,now:number): Staff {
+  if(!/^[a-f0-9]{64}$/.test(tokenHash))throw new Error("Invitation is invalid or expired.");
+  const invite=state.invites.find(i=>i.tokenHash===tokenHash && i.status==="sent" && i.expiresAt>now);
+  if(!invite||normalizePhone(phone)!==invite.phone)throw new Error("Invitation is invalid or expired.");
+  inviteAdmin(state,invite.issuedBy);
+  const staff=createStaff(state,invite.issuedBy,{name:invite.name,phone:invite.phone,roleId:invite.roleId,branchId:invite.branchId,password},passwordHash);
+  staff.mustChangePassword=false;
+  invite.status="accepted";invite.tokenHash="";
+  audit(state,staff.id,"staff.invite_accepted",invite.roleId);
+  return staff;
+}
+export function reserveStaffRecovery(state:ControlState,phone:string,tokenHash:string,now:number): StaffRecovery|null {
+  const staff=state.staff.find(s=>s.phone===phone&&s.status==="active");
+  if(!staff)return null;
+  if(state.recoveries.filter(r=>r.staffId===staff.id&&now-r.issuedAt<60*60_000).length>=3 || state.recoveries.filter(r=>now-r.issuedAt<60*60_000).length>=30)return null;
+  if(state.recoveries.some(r=>r.staffId===staff.id&&now-r.issuedAt<60_000))return null;
+  for(const r of state.recoveries)if(r.staffId===staff.id&&["sent","sending"].includes(r.status)){r.status="revoked";r.tokenHash="";}
+  const r:StaffRecovery={id:crypto.randomUUID(),staffId:staff.id,issuedAt:now,expiresAt:now+RECOVERY_LIFETIME_MS,tokenHash,status:"sending"};
+  state.recoveries.push(r);return r;
+}
+export function finishStaffRecovery(state:ControlState,id:string,accepted:boolean,now:number):void{
+  const r=state.recoveries.find(x=>x.id===id);
+  if(!r||r.status!=="sending")return;
+  r.status=accepted&&now<r.expiresAt?"sent":"failed";if(r.status==="failed")r.tokenHash="";
+}
+export function acceptStaffRecovery(state:ControlState,tokenHash:string,phone:string,password:string,passwordHash:string,now:number):void {
+  if(!/^[a-f0-9]{64}$/.test(tokenHash))throw new Error("Recovery link is invalid or expired.");
+  const r=state.recoveries.find(x=>x.tokenHash===tokenHash&&x.status==="sent"&&x.expiresAt>now);
+  const staff=r&&state.staff.find(s=>s.id===r.staffId&&s.status==="active"&&s.phone===normalizePhone(phone));
+  if(!r||!staff)throw new Error("Recovery link is invalid or expired.");
+  changePassword(state,staff.id,password,passwordHash);
+  r.status="accepted";r.tokenHash="";
+  for(const other of state.recoveries)if(other.staffId===staff.id&&other.id!==r.id&&["sent","sending"].includes(other.status)){other.status="revoked";other.tokenHash="";}
+}
 export function publicState(state: ControlState, viewer: Staff) {
   const permissions = new Set(permissionsOf(state, viewer));
   const all = permissions.has("scope.all") && viewer.branchId === null;
@@ -480,6 +560,7 @@ export function publicState(state: ControlState, viewer: Staff) {
     applications: applicationRead ? state.applications.filter(a => branch(a.branchId)) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],
+    invites: viewer.roleId==="super" ? state.invites.map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now())})).reverse() : [],
     postingEnabled: false,
     smsEnabled: false,
     customerOnboardingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true"

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
+import { staffSmsConfigured, sendStaffLink } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
 import { createCustomer, decideApplication, reviewApplication, saveApplication, submitApplication } from "../../../../lib/control/engine";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
@@ -44,7 +46,7 @@ function originOk(request: Request): boolean {
   try { return new URL(origin).host === host; } catch { return false; }
 }
 function setupConfigured(): boolean {
-  return /^[a-f0-9]{64}$/.test(process.env.BLUE_SPARK_SETUP_TOKEN || "") && !!process.env.BLUE_SPARK_SETUP_PHONE;
+  return !process.env.RAILWAY_SERVICE_NAME && process.env.BLUE_SPARK_LOCAL_TEST==="true" && /^[a-f0-9]{64}$/.test(process.env.BLUE_SPARK_SETUP_TOKEN || "") && !!process.env.BLUE_SPARK_SETUP_PHONE;
 }
 function setupAuthorized(body: Record<string, unknown>): boolean {
   if (!setupConfigured()) return false;
@@ -72,7 +74,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       if (!staff) return json({ ready, setupAvailable: !ready && setupConfigured(), viewer: null });
       const viewer = { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
-      return json({ ready, viewer, ...publicState(state, staff) });
+      return json({ ready, viewer, ...publicState(state, staff), smsEnabled: staffSmsConfigured() });
     });
   } catch (error) { return fail(error); }
 }
@@ -84,6 +86,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   try {
     const body = await readBody(request);
     if (name === "setup") {
+      if(process.env.RAILWAY_SERVICE_NAME || process.env.BLUE_SPARK_LOCAL_TEST!=="true")return json({error:"Not found"},404);
       limit("setup:" + (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim());
       if (!setupAuthorized(body)) return json({ error: "Administrator setup is not authorized." }, 403);
       return await locked(async state => {
@@ -92,6 +95,54 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         const token = seal(staff, state.security.sessionMinutes, false);
         return json({ ok: true }, 200, cookie(token, state.security.sessionMinutes));
       });
+    }
+    if(name==="staff/invite"){
+      if(!staffSmsConfigured())return json({error:"Staff SMS is not connected. Configure the Blue Spark Arkesel account first."},503);
+      const token=randomBytes(32).toString("hex");
+      const tokenHash=createHash("sha256").update(token).digest("hex");
+      const invite=await locked(async state=>{
+        const staff=await actor(state);
+        if(staff.roleId!=="super")throw new Error("Only a Super Administrator can invite staff.");
+        limit("invite:"+staff.id);
+        if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
+        return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null},tokenHash,Date.now());
+      });
+      const sent=await sendStaffLink(invite.phone,token,"invite");
+      await locked(state=>finishStaffInvite(state,invite.id,sent,Date.now()));
+      return sent?json({ok:true,id:invite.id,expiresAt:invite.expiresAt}):json({error:"SMS was not accepted. No account was created. Try again after checking the SMS service."},502);
+    }
+    if(name==="staff/invite/revoke"){
+      return await locked(async state=>{const staff=await actor(state);revokeStaffInvite(state,staff.id,String(body.id||""));return json({ok:true});});
+    }
+    if(name==="staff/invite/accept"||name==="staff/recovery/accept"){
+      const source=(request.headers.get("x-forwarded-for")||"local").split(",")[0].trim();
+      limit("redeem:"+source);
+      const token=String(body.token||"");
+      if(!/^[a-f0-9]{64}$/.test(token))return json({error:"Link is invalid or expired."},400);
+      const hash=createHash("sha256").update(token).digest("hex");
+      const password=String(body.password||"");const phone=String(body.phone||"");
+      if(password!==String(body.confirmPassword||"")||password.length<12||password.length>200)return json({error:"Enter matching passwords of at least 12 characters."},400);
+      return await locked(async state=>{
+        const passwordHash=await hashPassword(password);
+        if(name==="staff/invite/accept")acceptStaffInvite(state,hash,phone,password,passwordHash,Date.now());
+        else acceptStaffRecovery(state,hash,phone,password,passwordHash,Date.now());
+        return json({ok:true});
+      });
+    }
+    if(name==="staff/recovery/start"){
+      if(!staffSmsConfigured())return json({error:"SMS recovery is unavailable. Contact Blue Spark management."},503);
+      const source=(request.headers.get("x-forwarded-for")||"local").split(",")[0].trim();
+      limit("recovery:"+source);
+      let phone:string;try{phone=normalizePhone(String(body.phone||""));}catch{return json({ok:true});}
+      limit("recovery-phone:"+phone);
+      const token=randomBytes(32).toString("hex");
+      const hash=createHash("sha256").update(token).digest("hex");
+      const recovery=await locked(state=>reserveStaffRecovery(state,phone,hash,Date.now()));
+      if(recovery){
+        const sent=await sendStaffLink(phone,token,"recovery");
+        await locked(state=>finishStaffRecovery(state,recovery.id,sent,Date.now()));
+      }
+      return json({ok:true});
     }
     if (name === "login") {
       const source = (request.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
@@ -139,11 +190,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "branches/active") { setBranchActive(state, staff.id, String(body.id || ""), Boolean(body.active)); return json({ ok: true }); }
       if (name === "roles") { const role = createRole(state, staff.id, { name: String(body.name || ""), description: String(body.description || ""), permissions: (body.permissions as Permission[]) || [] }); return json({ ok: true, id: role.id }); }
       if (name === "roles/update") { updateRole(state, staff.id, String(body.id || ""), (body.permissions as Permission[]) || []); return json({ ok: true }); }
-      if (name === "staff") {
-        const password = String(body.password || "");
-        const created = createStaff(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), roleId: String(body.roleId || ""), branchId: body.branchId ? String(body.branchId) : null, password }, await hashPassword(password));
-        return json({ ok: true, id: created.id });
-      }
+      if (name === "staff") return json({error:"Use a staff invitation."},410);
       if (name === "staff/status") { setStaffStatus(state, staff.id, String(body.id || ""), body.status === "suspended" ? "suspended" : "active"); return json({ ok: true }); }
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
