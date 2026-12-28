@@ -3,6 +3,7 @@ import {useState} from "react";
 import {Download,FileText,BookOpen,ArrowUpRight} from "lucide-react";
 import type {Application,Permission} from "../../lib/control/engine";
 import {canExport,exportNames,reportFor,statusNames,type LedgerAccount,type smsRows} from "../../lib/control/reporting";
+import LoanDocumentActions from "../desk/loan-document-actions";
 import {downloadControl} from "../../components/workspace-shell";
 export type Report=NonNullable<ReturnType<typeof reportFor>>;
 export type SmsRow=ReturnType<typeof smsRows>[number];
@@ -31,8 +32,7 @@ export function ExportCentre({viewer}:{viewer:{roleId:string;permissions:Permiss
  return <><h2>Exports</h2><p className="st-sub">Download permission-scoped CSV reports for Excel or other accounting tools.</p>{error&&<p className="calc-error" role="alert">{error}</p>}<div className="bs-link-grid">{exportNames.filter(k=>canExport(k,viewer.permissions,viewer.roleId)).map(k=><button className="bs-feature-link" key={k} disabled={!!busy} onClick={async()=>{setBusy(k);setError("");try{await downloadControl("exports",{kind:k},"blue-spark-"+k+".csv");}catch(e){setError(e instanceof Error?e.message:"Download failed.");}finally{setBusy("");}}}><span className="bs-feature-icon"><Download size={21}/></span><span><strong>{exportsInfo[k][0]}</strong><small>{busy===k?"Preparing…":exportsInfo[k][1]}</small></span><Download size={18}/></button>)}</div></>;
 }
 export function Documents({apps}:{apps:Application[]}){
- const [error,setError]=useState(""),[busy,setBusy]=useState("");
- return <><h2>Loan documents</h2><p className="st-sub">Download an application acknowledgement or verified repayment schedule. Payment receipts will require posted payments.</p>{error&&<p className="calc-error" role="alert">{error}</p>}{apps.length?apps.map(a=><article className="bs-record" key={a.id}><h3>{a.policy?.name||"Application"} · {cash(a.principalPesewas)}</h3><p>{statusNames[a.status]} · {a.id.slice(0,8)}</p><div className="bs-record-actions">{["acknowledgement","schedule"].map(kind=><button disabled={!!busy||(kind==="schedule"&&!a.price?.schedule?.length)} key={kind} onClick={async()=>{setBusy(a.id);setError("");try{await downloadControl("documents",{id:a.id,kind},"blue-spark-"+kind+".pdf");}catch(e){setError(e instanceof Error?e.message:"Document failed.");}finally{setBusy("");}}}><FileText size={17}/>{kind==="schedule"?"Schedule PDF":"Acknowledgement PDF"}</button>)}</div></article>):<div className="bs-empty">No loan files available. <a href="/operations">Open applications</a></div>}</>;
+ return <><div className="bs-section-head"><div><h2>Document register</h2><p>Issue and retrieve the exact PDF versions from your loan files.</p></div><a className="bs-secondary" href="/settings?tab=terms">Agreement terms</a></div>{apps.length?apps.map(a=><details className="bs-record" key={a.id}><summary><strong>{a.policy?.name||"Application"} · {cash(a.principalPesewas)}</strong> <small>{statusNames[a.status]} · {a.id.slice(0,8)}</small></summary><LoanDocumentActions application={a}/></details>):<div className="bs-empty">No loan files yet. <a href="/operations">Open applications</a></div>}</>;
 }
 
 type JournalRow=import("../../lib/control/journal").JournalDraft&{createdByName?:string;decidedByName?:string};

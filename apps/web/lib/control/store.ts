@@ -1,3 +1,4 @@
+import {encryptFile,decryptFile} from "./case-files";
 import { randomBytes, scrypt, timingSafeEqual, createHmac } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -7,7 +8,8 @@ const FILE = process.env.BLUE_SPARK_CONTROL_FILE || "/tmp/bluespark-control.json
 let chain: Promise<unknown> = Promise.resolve();
 let dummyHashPromise: Promise<string> | null = null;
 
-export function locked<T>(work: (state: ControlState) => Promise<T> | T): Promise<T> {
+export type EvidenceVault={put:(id:string,bytes:Buffer)=>Promise<void>;get:(id:string)=>Promise<Buffer>};
+export function locked<T>(work: (state: ControlState, vault?:EvidenceVault) => Promise<T> | T): Promise<T> {
   const run = chain.then(async () => {
     const url = process.env.BLUE_SPARK_DATABASE_URL;
     if (url) return databaseTransaction(url, work);
@@ -69,7 +71,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return expected.length === derived.length && timingSafeEqual(expected, derived);
 }
 
-async function databaseTransaction<T>(url: string, work: (state: ControlState) => Promise<T> | T): Promise<T> {
+async function databaseTransaction<T>(url: string, work: (state: ControlState,vault?:EvidenceVault) => Promise<T> | T): Promise<T> {
   const { Client } = await import("pg");
   const client = new Client({ connectionString: url, connectionTimeoutMillis: 5000 });
   await client.connect();
@@ -89,7 +91,12 @@ async function databaseTransaction<T>(url: string, work: (state: ControlState) =
     const key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");if(key.length!==32)throw new Error("Audit signing key unavailable.");
     const append=async(event:AuditEvent)=>{const serialized=JSON.stringify(event);const hash=createHmac("sha256",key).update(previous+"\n"+serialized).digest("hex");await client.query("insert into bluespark_control_audit(event_text,previous_hash,event_hash) values($1,$2,$3)",[serialized,previous,hash]);previous=hash;};
     if(!tail.rows.length)for(const event of [...state.audit].reverse())await append(event);
-    const response = await work(state);
+    const ensure=async()=>{await client.query("create table if not exists bluespark_evidence_vault (id text primary key, payload bytea not null, created_at timestamptz not null default now())");};
+    const vault:EvidenceVault={
+      put:async(id,bytes)=>{await ensure();await client.query("insert into bluespark_evidence_vault(id,payload) values($1,$2)",[id,encryptFile(id,bytes)]);},
+      get:async(id)=>{await ensure();const r=await client.query<{payload:Buffer}>("select payload from bluespark_evidence_vault where id=$1",[id]);if(!r.rows[0])throw new Error("Private file unavailable.");return decryptFile(id,r.rows[0].payload);}
+    };
+    const response = await work(state,vault);
     for(const event of state.audit.slice(0,Math.max(0,state.audit.length-oldCount)).reverse())await append(event);
     state.audit=state.audit.slice(0,500);
     await client.query("update bluespark_control set document = $1::jsonb where id = 1", [JSON.stringify(state)]);

@@ -2,7 +2,8 @@ import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from
 import {changeStaffAssignment} from "../../../../lib/control/engine";
 import {journalView,createJournal,decideJournal,type JournalLine} from "../../../../lib/control/journal";
 import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
-import {applicationDocument} from "../../../../lib/control/documents";
+import {cases,assertCaseReady,currentTerms,evidenceScope,loanScope,completeness} from "../../../../lib/control/case-files";
+import {saveProfile,profileFor,attachEvidence,readEvidence,termsView,publishTerms,loadProfile,issueDocument,kycPdf} from "../../../../lib/control/case-service";
 import {configureSms,addLedgerAccount,recordExport} from "../../../../lib/control/engine";
 import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -41,10 +42,12 @@ function fail(error: unknown) {
   const message = error instanceof Error && !("code" in error) ? error.message : "Request failed";
   return json({ error: message }, 400);
 }
-async function readBody(request: Request): Promise<Record<string, unknown>> {
+async function readBody(request: Request, max = 40_000): Promise<Record<string, unknown>> {
   if (!(request.headers.get("content-type") || "").startsWith("application/json")) throw new Error("JSON request required.");
-  const raw = await request.text();
-  if (raw.length > 40_000) throw new Error("Request is too large.");
+  if(Number(request.headers.get("content-length")||0)>max)throw new Error("Request is too large.");
+  const reader=request.body?.getReader();if(!reader)throw new Error("JSON request required.");const parts:Uint8Array[]=[];let total=0;
+  for(;;){const r=await reader.read();if(r.done)break;total+=r.value.byteLength;if(total>max){await reader.cancel();throw new Error("Request is too large.");}parts.push(r.value);}
+  const raw=Buffer.concat(parts).toString("utf8");
   const data = JSON.parse(raw) as unknown;
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid request.");
   return data as Record<string, unknown>;
@@ -97,7 +100,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   const { path } = await context.params;
   const name = path.join("/");
   try {
-    const body = await readBody(request);
+    const body = await readBody(request,name==="customers/evidence/upload"?2_810_000:40_000);
     if(name==="admin-recovery"){
       limit("admin-recovery-source:"+clientSource(request));
       // No SMS or identity provider is used; the secret is independently generated with 256 bits of entropy.
@@ -248,11 +251,20 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         assertProductPolicy(state,product);return {product,app,target,staffId:staff.id};
       });
       const contract=await canonicalContract(checked.product,checked.target.principalPesewas,checked.target.termMonths);
-      return locked(async state=>{
+      return locked(async (state,vault)=>{
         const staff=await actor(state);if(staff.id!==checked.staffId)throw new Error("Sign in again.");
         if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding and lending are not enabled.");
         if(JSON.stringify(state.products.find(p=>p.id===checked.product.id))!==JSON.stringify(checked.product)||checked.app&&JSON.stringify(state.applications.find(a=>a.id===checked.app?.id))!==JSON.stringify(checked.app))throw new Error("File or product changed while pricing. Review again.");
-        if(name==="applications/submit"){submitApplication(state,staff.id,checked.app!.id,contract);return json({ok:true});}
+        if(name==="applications/submit"){
+          const app=checked.app!;assertCaseReady(state,app.customerId);const profile=await loadProfile(state,app.customerId,vault);if(!profile)throw new Error("Complete customer details first.");
+          if(app.monthlyIncomePesewas>profile.monthlyIncomePesewas||Number(app.externalDebtPesewas)<profile.monthlyDebtPesewas)throw new Error("Reconcile loan income and debt with the customer profile.");
+          submitApplication(state,staff.id,app.id,contract);
+          const saved=state.applications.find(a=>a.id===app.id)!;
+          const existing=state.applications.filter(a=>a.customerId===saved.customerId&&a.id!==saved.id&&["submitted","recommended","approved"].includes(a.status)).reduce((n,a)=>n+(a.price?.monthlyCommitmentPesewas||0),0);
+          if(saved.monthlyIncomePesewas-profile.monthlyExpensesPesewas-(saved.externalDebtPesewas||0)-existing<(saved.price?.monthlyCommitmentPesewas||0))throw new Error("Declared living expenses and existing commitments leave insufficient repayment capacity.");
+          saved.termsVersion=currentTerms(state)!.version;
+          return json({ok:true});
+        }
         const requestId=String(body.customerRequestId||"");
         const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&r.productId===input.productId&&["new","reviewing","needs_info"].includes(r.status)):undefined;
         if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths))throw new Error("The customer request changed. Review it again.");
@@ -269,8 +281,19 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       await locked(state=>finishSmsBatch(state,prepared.id,outcomes,Date.now()));
       return json({ok:true,submitted:outcomes.length,accepted:outcomes.filter(x=>x.outcome.status==="accepted").length});
     }
-    return await locked(async state => {
+    return await locked(async (state,vault) => {
       const staff = await actor(state);
+      const perms=permissionsOf(state,staff);
+      const pdf=(bytes:Buffer,filename:string,mime="application/pdf")=>new Response(new Uint8Array(bytes).buffer,{headers:{"Content-Type":mime,"Content-Disposition":'attachment; filename="'+filename+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox"}});
+      if(name==="terms/read"){if(staff.roleId!=="super")throw new Error("Administrator access required.");return json(termsView(state));}
+      if(name==="terms/publish"){if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");return json({ok:true,version:publishTerms(state,staff,body.title,body.text,body.reviewed).version});}
+      if(name==="customers/profile/read"){const id=String(body.id||"");const result=await profileFor(state,staff,perms,id,vault);record(state,staff.id,"customer.profile_read",id);return json(result);}
+      if(name==="customers/profile/save"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Onboarding unavailable.");return json({ok:true,version:await saveProfile(state,staff,perms,String(body.id||""),body.profile as Record<string,unknown>,vault)});}
+      if(name==="customers/evidence/upload"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Onboarding unavailable.");return json({ok:true,file:await attachEvidence(state,staff,perms,String(body.customerId||""),body,vault)});}
+      if(name==="customers/evidence/download"){const {file,bytes}=await readEvidence(state,staff,perms,String(body.id||""),vault);return pdf(bytes,"blue-spark-"+file.kind+(file.mime==="application/pdf"?".pdf":file.mime==="image/png"?".png":".jpg"),file.mime);}
+      if(name==="customers/kyc-pdf"){return pdf(await kycPdf(state,staff,perms,String(body.id||""),vault),"blue-spark-private-kyc.pdf");}
+      if(name==="documents/list"){const a=loanScope(state,staff,perms,String(body.id||""));return json({documents:cases(state).issued.filter(d=>d.applicationId===a.id).map(({token,revision,customerId,applicationId,...d})=>d).reverse()});}
+      if(name==="documents/download"){const d=cases(state).issued.find(d=>d.id===body.id);if(!d||!vault)throw new Error("Document unavailable.");loanScope(state,staff,perms,d.applicationId);const bytes=await vault.get(d.id);record(state,staff.id,"document.download",d.id);return pdf(bytes,d.id+".pdf");}
       if(name.startsWith("sms-centre/")){
        if(staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
        if(name==="sms-centre/campaign")return json({ok:true,...createSmsCampaign(state,staff,{title:body.title,message:body.message,keys:body.keys},process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now())});
@@ -319,6 +342,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
          // This is a manual attestation of an external authorized result, NEVER a local Ghana Card number or facial match.
          if(process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED!=="true")throw new Error("Authorized verification provider not commissioned.");
          if(c.createdBy===staff.id||staff.roleId==="super")throw new Error("Use an independent identity reviewer.");
+         if(!completeness(state,c.id).ready)throw new Error("Complete KYC evidence before recording verification.");
          const ref=String(body.reference||"").trim();if(!/^[A-Za-z0-9._/-]{8,80}$/.test(ref)||body.attest!==true||/^GHA[-0-9]+$/i.test(ref))throw new Error("Enter the authorized provider's result reference and confirm the checks.");
          k.status="verified";k.reference=ref;k.verifiedBy=staff.id;k.verifiedAt=new Date().toISOString();c.portalBindingVerifiedAt=k.verifiedAt;c.identityReviewRef=ref;c.identityReviewedBy=staff.id;
         }else throw new Error("Invalid verification decision.");
@@ -353,8 +377,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       }
       if(name==="documents"){
         const kind=String(body.kind||""),id=String(body.id||"");
-        const output=await applicationDocument(state,staff,permissionsOf(state,staff),id,kind);recordExport(state,staff.id,"Document: "+kind+" "+id);
-        return new Response(new Uint8Array(output).buffer,{headers:{"Content-Type":"application/pdf","Content-Disposition":'attachment; filename="blue-spark-'+kind+'.pdf"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+        const output=await issueDocument(state,staff,perms,id,kind,vault);return pdf(output.bytes,output.issued.id+".pdf");
       }
       if (name === "organization") { saveOrganization(state, staff.id, { legalName: String(body.legalName || ""), city: String(body.city || ""), address: String(body.address || ""), phone: String(body.phone || ""), registrationNumber: String(body.registrationNumber || ""), publicEmail:String(body.publicEmail||""), publishContact:body.publishContact===true }); return json({ ok: true }); }
       if (name === "security") { saveSecurity(state, staff.id, body as unknown as SecurityPolicy); return json({ ok: true }); }
@@ -369,7 +392,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
 
-      if (name === "customers") { const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") }); return json({ ok: true, id: customer.id }); }
+      if (name === "customers") { if(!body.profile||typeof body.profile!=="object")throw new Error("Provide full customer details and consent.");const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") });await saveProfile(state,staff,perms,customer.id,body.profile as Record<string,unknown>,vault);return json({ ok: true, id: customer.id }); }
       if(name==="customers/active"){setCustomerActive(state,staff.id,String(body.id||""),body.active===true);return json({ok:true});}
       if(name==="customers/identity-review"){recordIdentityReview(state,staff.id,String(body.id||""),String(body.reference||""));return json({ok:true});}
       if(name==="applications/cancel"){cancelApplication(state,staff.id,String(body.id||""),String(body.reason||""));return json({ok:true});}

@@ -1,3 +1,4 @@
+import type {CaseData} from "./case-files";
 import type {SmsCentreData} from "./sms-centre";
 import type {PortalData} from "./customer-portal";
 import type {JournalDraft} from "./journal";
@@ -61,7 +62,7 @@ export interface AuditEvent { at: string; actorId: string; action: string; detai
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined" | "cancelled";
 export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; registeredAt?:string; privacyConsentAt?:string; smsServiceConsentAt?:string }
 export interface Application {
-  createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
+  termsVersion?:number; createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
   price?: PriceResult; policy?: Product; businessPolicyVersion?:number; identityReviewedBy?:string; cancelledBy?:string; cancelledAt?:string; decisionReason?: string; externalDebtPesewas?:number; incomeEvidenceRef?:string;
@@ -72,7 +73,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData; smsCentre?:SmsCentreData;
+  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData; smsCentre?:SmsCentreData; caseData?:CaseData;
 }
 export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
 export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
