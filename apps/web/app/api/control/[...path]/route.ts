@@ -1,9 +1,10 @@
+import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,type Mapping} from "../../../../lib/control/servicing";
 import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from "../../../../lib/control/customer-portal";
 import {changeStaffAssignment} from "../../../../lib/control/engine";
 import {journalView,createJournal,decideJournal,type JournalLine} from "../../../../lib/control/journal";
 import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
 import {cases,assertCaseReady,currentTerms,evidenceScope,loanScope,completeness} from "../../../../lib/control/case-files";
-import {saveProfile,profileFor,attachEvidence,readEvidence,termsView,publishTerms,loadProfile,issueDocument,kycPdf} from "../../../../lib/control/case-service";
+import {saveProfile,profileFor,attachEvidence,readEvidence,termsView,publishTerms,loadProfile,issueDocument,kycPdf,issueFinancialDocument} from "../../../../lib/control/case-service";
 import {configureSms,addLedgerAccount,recordExport} from "../../../../lib/control/engine";
 import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -78,11 +79,12 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="servicing") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
       if(name==="sms-centre"){if(!staff||staff.mustChangePassword||staff.roleId!=="super")return json({error:"Administrator access required."},403);return json({...smsCentreView(state,staff,process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now()),noticeEnabled:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
+      if(name==="servicing"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(servicingView(state,staff,permissionsOf(state,staff)));}
       if(name==="portal"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json({...staffPortalView(state,staff,permissionsOf(state,staff)),live:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",verifiedEvidenceAvailable:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",smsAvailable:process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
@@ -260,7 +262,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
           if(app.monthlyIncomePesewas>profile.monthlyIncomePesewas||Number(app.externalDebtPesewas)<profile.monthlyDebtPesewas)throw new Error("Reconcile loan income and debt with the customer profile.");
           submitApplication(state,staff.id,app.id,contract);
           const saved=state.applications.find(a=>a.id===app.id)!;
-          const existing=state.applications.filter(a=>a.customerId===saved.customerId&&a.id!==saved.id&&["submitted","recommended","approved"].includes(a.status)).reduce((n,a)=>n+(a.price?.monthlyCommitmentPesewas||0),0);
+          const existing=state.applications.filter(a=>a.customerId===saved.customerId&&a.id!==saved.id&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&ac.dues.every(d=>d.principalPaid+d.interestPaid===d.paymentPesewas))&&["submitted","recommended","approved"].includes(a.status)).reduce((n,a)=>n+(a.price?.monthlyCommitmentPesewas||0),0);
           if(saved.monthlyIncomePesewas-profile.monthlyExpensesPesewas-(saved.externalDebtPesewas||0)-existing<(saved.price?.monthlyCommitmentPesewas||0))throw new Error("Declared living expenses and existing commitments leave insufficient repayment capacity.");
           saved.termsVersion=currentTerms(state)!.version;
           return json({ok:true});
@@ -285,15 +287,26 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       const staff = await actor(state);
       const perms=permissionsOf(state,staff);
       const pdf=(bytes:Buffer,filename:string,mime="application/pdf")=>new Response(new Uint8Array(bytes).buffer,{headers:{"Content-Type":mime,"Content-Disposition":'attachment; filename="'+filename+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox"}});
+      if(name==="servicing/mapping"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");saveMapping(state,staff,perms,body.mapping as Mapping);return json({ok:true});}
+      if(name.startsWith("servicing/")){
+       if(!["servicing/document","servicing/evidence"].includes(name)&&process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer operations are not enabled.");
+       if(name==="servicing/evidence"){const a=servicingScope(state,staff,perms,String(body.id||""));if(!perms.some(p=>["lending.disburse","lending.collect","finance.read"].includes(p)))throw new Error("Permission required.");const f=cases(state).evidence.find(f=>f.id===body.evidenceId&&f.customerId===a.customerId&&!f.archivedAt&&["transaction-proof","signed-agreement"].includes(f.kind));if(!f||!vault)throw new Error("Evidence unavailable.");record(state,staff.id,"loan.evidence_download",f.id);return pdf(await vault.get(f.id),f.kind+(f.mime==="application/pdf"?".pdf":f.mime==="image/png"?".png":".jpg"),f.mime);}
+       if(name==="servicing/plan"){const plan=createPlan(state,staff,perms,String(body.id||""),String(body.date||""));return json({ok:true,id:plan.id});}
+       if(name==="servicing/plan/cancel"){cancelPlan(state,staff,perms,String(body.id||""),String(body.reason||""));return json({ok:true});}
+       if(name==="servicing/transaction"){if(!postingAllowed())throw new Error("Financial posting has not been commissioned. Prepare the dated agreement only.");const tx=createTransaction(state,staff,perms,body as unknown as Parameters<typeof createTransaction>[3]);return json({ok:true,id:tx.id});}
+       if(name==="servicing/review"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");reviewTransaction(state,staff,perms,String(body.id||""),body.confirm===true,String(body.reason||""),postingAllowed());return json({ok:true});}
+       if(name==="servicing/document"){const d=await issueFinancialDocument(state,staff,perms,String(body.id||""),String(body.kind||""),String(body.transactionId||""),vault);return pdf(d.bytes,d.issued.id+".pdf");}
+       return json({error:"Not found"},404);
+      }
       if(name==="terms/read"){if(staff.roleId!=="super")throw new Error("Administrator access required.");return json(termsView(state));}
       if(name==="terms/publish"){if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");return json({ok:true,version:publishTerms(state,staff,body.title,body.text,body.reviewed).version});}
       if(name==="customers/profile/read"){const id=String(body.id||"");const result=await profileFor(state,staff,perms,id,vault);record(state,staff.id,"customer.profile_read",id);return json(result);}
-      if(name==="customers/profile/save"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Onboarding unavailable.");return json({ok:true,version:await saveProfile(state,staff,perms,String(body.id||""),body.profile as Record<string,unknown>,vault)});}
-      if(name==="customers/evidence/upload"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Onboarding unavailable.");return json({ok:true,file:await attachEvidence(state,staff,perms,String(body.customerId||""),body,vault)});}
+      if(name==="customers/profile/save"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");return json({ok:true,version:await saveProfile(state,staff,perms,String(body.id||""),body.profile as Record<string,unknown>,vault)});}
+      if(name==="customers/evidence/upload"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");return json({ok:true,file:await attachEvidence(state,staff,perms,String(body.customerId||""),body,vault)});}
       if(name==="customers/evidence/download"){const {file,bytes}=await readEvidence(state,staff,perms,String(body.id||""),vault);return pdf(bytes,"blue-spark-"+file.kind+(file.mime==="application/pdf"?".pdf":file.mime==="image/png"?".png":".jpg"),file.mime);}
       if(name==="customers/kyc-pdf"){return pdf(await kycPdf(state,staff,perms,String(body.id||""),vault),"blue-spark-private-kyc.pdf");}
       if(name==="documents/list"){const a=loanScope(state,staff,perms,String(body.id||""));return json({documents:cases(state).issued.filter(d=>d.applicationId===a.id).map(({token,revision,customerId,applicationId,...d})=>d).reverse()});}
-      if(name==="documents/download"){const d=cases(state).issued.find(d=>d.id===body.id);if(!d||!vault)throw new Error("Document unavailable.");loanScope(state,staff,perms,d.applicationId);const bytes=await vault.get(d.id);record(state,staff.id,"document.download",d.id);return pdf(bytes,d.id+".pdf");}
+      if(name==="documents/download"){const d=cases(state).issued.find(d=>d.id===body.id);if(!d||!vault)throw new Error("Document unavailable.");(["dated-agreement","disclosure","receipt","statement"].includes(d.kind)?servicingScope:loanScope)(state,staff,perms,d.applicationId);const bytes=await vault.get(d.id);record(state,staff.id,"document.download",d.id);return pdf(bytes,d.id+".pdf");}
       if(name.startsWith("sms-centre/")){
        if(staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
        if(name==="sms-centre/campaign")return json({ok:true,...createSmsCampaign(state,staff,{title:body.title,message:body.message,keys:body.keys},process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now())});

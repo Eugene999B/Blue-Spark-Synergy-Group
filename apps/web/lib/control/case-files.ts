@@ -1,12 +1,12 @@
 import {createCipheriv,createDecipheriv,createHmac,createHash,randomBytes} from "node:crypto";
 import type {Application,ControlState,Customer,Staff,Permission} from "./engine";
-export const evidenceKinds=["portrait","ghana-card-front","ghana-card-back","income-evidence","bank-statement","address-evidence","guarantor-consent","signed-agreement","other"] as const;
+export const evidenceKinds=["portrait","ghana-card-front","ghana-card-back","income-evidence","bank-statement","address-evidence","guarantor-consent","signed-agreement","transaction-proof","other"] as const;
 export type EvidenceKind=typeof evidenceKinds[number];
 export type EvidenceMeta={id:string;customerId:string;kind:EvidenceKind;mime:string;size:number;createdAt:string;createdBy:string;archivedAt?:string};
 export type Profile={dateOfBirth:string;ghanaCard:string;address:string;digitalAddress:string;employment:string;employer:string;occupation:string;monthlyIncomePesewas:number;monthlyDebtPesewas:number;monthlyExpensesPesewas:number;nextOfKinName:string;nextOfKinPhone:string;consent:boolean};
 export type ProfileMeta={customerId:string;vaultId:string;identityHash:string;updatedAt:string;updatedBy:string;version:number};
 export type TermsVersion={version:number;title:string;text:string;publishedAt:string;publishedBy:string};
-export type IssuedDocument={id:string;token:string;applicationId:string;customerId:string;kind:string;issuedAt:string;issuedBy:string;revision:string;sha256:string;termsVersion?:number};
+export type IssuedDocument={id:string;token:string;applicationId:string;customerId:string;kind:string;issuedAt:string;issuedBy:string;revision:string;sha256:string;termsVersion?:number;planId?:string;transactionId?:string};
 export type CaseData={profiles:ProfileMeta[];evidence:EvidenceMeta[];terms:TermsVersion[];issued:IssuedDocument[]};
 export const defaultTermsTitle="Blue Spark loan agreement";
 export const defaultTerms=`1. Parties and purpose. The lender and borrower are identified in this agreement. Funds may be used for the stated lawful purpose. The proposal is subject to verification, approval and signature; it is not evidence of disbursement.
@@ -73,5 +73,10 @@ export function assertCaseReady(s:ControlState,id:string){if(!completeness(s,id)
 export const revisionOf=(a:Application)=>createHash("sha256").update(JSON.stringify({customerId:a.customerId,productId:a.productId,principal:a.principalPesewas,term:a.termMonths,status:a.status,updatedAt:a.updatedAt||null,price:a.price||null,policy:a.policy||null,termsVersion:a.termsVersion||null})).digest("hex");
 export function safeVerification(s:ControlState,token:string){
  if(!/^[a-f0-9]{48}$/.test(token))return null;const d=cases(s).issued.find(d=>d.token===token);if(!d)return null;const a=s.applications.find(a=>a.id===d.applicationId);
- return {id:d.id,kind:d.kind,issuedAt:d.issuedAt,sha256:d.sha256,termsVersion:d.termsVersion,status:a&&revisionOf(a)===d.revision?"Current record":"Earlier revision - check with Blue Spark"};
+ const confirmed=d.kind==="receipt"&&s.servicing?.transactions.some(t=>t.id===d.transactionId&&t.status==="posted"&&t.applicationId===d.applicationId);
+ const plan=d.planId?s.servicing?.plans.find(p=>p.id===d.planId&&p.status!=="cancelled"):undefined;
+ const account=s.servicing?.accounts.find(ac=>ac.applicationId===d.applicationId);
+ const statementCurrent=d.kind==="statement"&&account&&createHash("sha256").update(JSON.stringify({account,transactions:s.servicing!.transactions.filter(t=>t.applicationId===d.applicationId&&t.status==="posted").map(t=>t.id)})).digest("hex")===d.revision;
+ const current=d.kind==="receipt"?confirmed:d.kind==="statement"?statementCurrent:a&&revisionOf(a)===d.revision&&(!d.planId||!!plan);
+ return {id:d.id,kind:d.kind,issuedAt:d.issuedAt,sha256:d.sha256,termsVersion:d.termsVersion,status:current?"Current record":"Earlier revision - check with Blue Spark"};
 }

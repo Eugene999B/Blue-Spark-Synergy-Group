@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {emptyState,blankProduct,type Staff,type Application} from "../lib/control/engine.ts";
+import {cases,revisionOf,safeVerification} from "../lib/control/case-files.ts";
+import {portal,customerView} from "../lib/control/customer-portal.ts";
+import {saveMapping,datedSchedule,createPlan,createTransaction,reviewTransaction,outstanding,allocatePayment,servicingView} from "../lib/control/servicing.ts";
+import {reportFor,exportRows} from "../lib/control/reporting.ts";
+const today=new Date().toISOString().slice(0,10);
+function fixture(){
+ const s=emptyState(),maker={id:"maker",name:"Maker",roleId:"cashier",branchId:"b",status:"active"} as Staff,reviewer={id:"reviewer",name:"Reviewer",roleId:"head",branchId:null,status:"active"} as Staff,admin={...reviewer,id:"admin",roleId:"super"};
+ const mp=["lending.disburse","lending.collect"] as const,rp=["finance.read","finance.review","scope.all"] as const;
+ s.staff.push(maker,reviewer,admin);s.branches.push({id:"b",name:"Branch",code:"B",active:true});
+ s.customers.push({id:"c",name:"Customer",phone:"+233555555555",branchId:"b",active:true,createdBy:"officer"});
+ const data=cases(s);data.profiles.push({customerId:"c",vaultId:"x",identityHash:"hash",updatedAt:"now",updatedBy:"officer",version:1});
+ for(const kind of ["portrait","ghana-card-front","ghana-card-back","bank-statement","signed-agreement","transaction-proof"] as const)data.evidence.push({id:kind,customerId:"c",kind,mime:"application/pdf",size:10,createdAt:"9999-01-01",createdBy:maker.id});
+ data.terms.push({version:1,title:"Terms",text:"Test",publishedAt:"now",publishedBy:"admin"});
+ portal(s).kyc.push({customerId:"c",status:"verified",requestedAt:"now",reference:"verified",verifiedAt:"now",verifiedBy:"verifier"});
+ const a={id:"app",customerId:"c",productId:"P",branchId:"b",principalPesewas:100000,termMonths:2,status:"approved",originatedBy:"officer",termsVersion:1,identityReviewedBy:"verifier",repaymentPesewas:120000,interestPesewas:20000,feePesewas:1000,policy:{...blankProduct("P"),frequency:"MONTHLY",lateAnnualRatePercent:"0",allowPartial:true},price:{processingFeePesewas:1000,collateralPesewas:5000,riskPremiumPesewas:0,netBeforeOldLoanPesewas:94000,schedule:[1,2].map(number=>({number,principalPesewas:50000,interestPesewas:10000,paymentPesewas:60000,principalBalancePesewas:100000-number*50000}))}} as Application;
+ s.applications.push(a);const mapping={cash:"cash",principal:"principal",fee:"fee",interest:"interest",collateral:"collateral"};
+ s.ledgerAccounts=(["cash","principal","fee","interest","collateral"] as const).map(id=>({id,code:id,name:id,type:id==="cash"||id==="principal"?"ASSET":id==="collateral"?"LIABILITY":"INCOME",active:true}));
+ saveMapping(s,admin,["scope.all"],mapping);
+ const plan=createPlan(s,maker,mp,a.id,today);
+ for(const kind of ["dated-agreement","disclosure"]){data.issued.push({id:kind,token:"a".repeat(48),applicationId:a.id,customerId:"c",kind,issuedAt:"2020-01-01",issuedBy:maker.id,revision:revisionOf(a),sha256:"hash",termsVersion:1,planId:kind==="dated-agreement"?plan.id:undefined});}
+ function tx(kind:"release"|"payment"|"collateral_return",amountPesewas:number,reference:string){const evidenceId=reference;data.evidence.push({id:evidenceId,customerId:"c",kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});return createTransaction(s,maker,mp,{id:a.id,kind,amountPesewas,date:today,method:"bank",reference,evidenceId,agreementId:"dated-agreement",signedEvidenceId:"signed-agreement",attested:true});}
+ return {s,maker,reviewer,mp,rp,a,plan,tx,data};
+}
+test("contract dates clip monthly end-date and weekly remain seven days apart",()=>{
+ const {a}=fixture();assert.deepEqual(datedSchedule(a,"2025-01-31").map(d=>d.date),["2025-02-28","2025-03-31"]);a.policy!.frequency="WEEKLY";assert.deepEqual(datedSchedule(a,"2025-01-31").map(d=>d.date),["2025-02-07","2025-02-14"]);
+});
+test("no release without independent review and gate; posted transactions balance and settle",()=>{
+ const {s,maker,reviewer,mp,rp,a,tx,data}=fixture();
+ const release=tx("release",94000,"REF-001");
+ assert.throws(()=>reviewTransaction(s,maker,[...rp,...mp],release.id,true,"",true));assert.throws(()=>reviewTransaction(s,reviewer,rp,release.id,true,"",false));assert.equal(s.servicing!.accounts.length,0);
+ reviewTransaction(s,reviewer,rp,release.id,true,"",true);
+ const account=s.servicing!.accounts[0];assert.equal(outstanding(account),120000);assert.equal(release.lines!.reduce((n,l)=>n+l.debitPesewas-l.creditPesewas,0),0);
+ assert.throws(()=>tx("payment",100,"REF-001"));assert.throws(()=>tx("collateral_return",5000,"REF-REFUND"));assert.throws(()=>allocatePayment(account,20000,false));
+ const p=tx("payment",20000,"REF-002");reviewTransaction(s,reviewer,rp,p.id,true,"",true);assert.equal(p.interestPesewas,10000);assert.equal(p.principalPesewas,10000);assert.equal(outstanding(account),100000);
+ const end=tx("payment",100000,"REF-003");reviewTransaction(s,reviewer,rp,end.id,true,"",true);assert.equal(outstanding(account),0);
+ const refund=tx("collateral_return",5000,"REF-004");reviewTransaction(s,reviewer,rp,refund.id,true,"",true);assert.equal(account.collateralReturnedPesewas,5000);
+ for(const t of s.servicing!.transactions)assert.equal(t.lines!.reduce((n,l)=>n+l.debitPesewas-l.creditPesewas,0),0);
+ const report=reportFor(s,reviewer,rp)!;assert.equal(report.servicing!.repayments,120000);assert.equal(report.servicing!.settled,1);assert.equal(report.approvedPesewas,0);
+ const view=customerView(s,s.customers[0]);assert.equal(view.loanAccounts[0].balance,0);assert.equal(view.activeRequest,false);assert.equal(customerView(s,{...s.customers[0],id:"other"}).loanAccounts.length,0);
+ const other={...maker,branchId:"elsewhere"};assert.equal(servicingView(s,other,mp).files.length,0);
+ const token="b".repeat(48);data.issued.push({id:"receipt",token,applicationId:a.id,customerId:"c",kind:"receipt",issuedAt:"now",issuedBy:reviewer.id,revision:p.id,transactionId:p.id,sha256:"hash"});assert.equal(safeVerification(s,token)?.status,"Current record");
+ assert.equal(JSON.stringify(safeVerification(s,token)).includes(s.customers[0].phone),false);
+});

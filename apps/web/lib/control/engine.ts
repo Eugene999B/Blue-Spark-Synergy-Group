@@ -1,3 +1,4 @@
+import type {ServicingData} from "./servicing";
 import type {CaseData} from "./case-files";
 import type {SmsCentreData} from "./sms-centre";
 import type {PortalData} from "./customer-portal";
@@ -73,7 +74,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
-  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData; smsCentre?:SmsCentreData; caseData?:CaseData;
+  staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData; smsCentre?:SmsCentreData; caseData?:CaseData; servicing?:ServicingData;
 }
 export interface ContractRow { number:number; principalPesewas:number; interestPesewas:number; paymentPesewas:number; principalBalancePesewas:number }
 export interface CanonicalContract { quote:{principalPesewas:number;interestPesewas:number;repaymentPesewas:number;netCashPesewas:number;instalments:number;method:string}; schedule:ContractRow[] }
@@ -524,7 +525,7 @@ export function createCustomer(state: ControlState, actorId: string, input: { na
 }
 export function setCustomerActive(state:ControlState,actorId:string,id:string,active:boolean){
   const actor=requirePermission(state,actorId,"customers.write");const customer=state.customers.find(c=>c.id===id);if(!customer)throw new Error("Customer not found.");branchOk(state,actor,customer.branchId,false);
-  if(!active&&state.applications.some(a=>a.customerId===id&&["submitted","recommended","approved"].includes(a.status)))throw new Error("Resolve pending or approved applications first.");
+  if(!active&&state.applications.some(a=>a.customerId===id&&["submitted","recommended","approved"].includes(a.status)&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&ac.dues.every(d=>d.principalPaid+d.interestPaid===d.paymentPesewas)&&ac.collateralReturnedPesewas===ac.collateralHeldPesewas)))throw new Error("Resolve pending applications, loan balances and held collateral first.");
   if(active&&state.customers.some(c=>c.id!==id&&c.active&&c.phone===customer.phone))throw new Error("Another active customer uses this phone.");
   customer.active=active;audit(state,actorId,"customer.status",active?"Activated":"Deactivated");
 }
@@ -536,7 +537,7 @@ export function recordIdentityReview(state:ControlState,actorId:string,id:string
 }
 export type ApplicationInput={id?:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;guarantors:number;monthlyIncomePesewas:number;externalDebtPesewas?:number;incomeEvidenceRef?:string;guarantorEvidence?:{name:string;phone:string;consentRef:string;liabilityPesewas:number}[]};
 function existingCommitment(state:ControlState,customerId:string,exclude?:string):number {
-  let sum=0;for(const a of state.applications.filter(a=>a.customerId===customerId&&a.id!==exclude&&["submitted","recommended","approved"].includes(a.status))){
+  let sum=0;for(const a of state.applications.filter(a=>a.customerId===customerId&&a.id!==exclude&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&ac.dues.every(d=>d.principalPaid+d.interestPaid===d.paymentPesewas))&&["submitted","recommended","approved"].includes(a.status))){
     if(!a.price)throw new Error("Existing application requires a verified pricing review.");
     if(!a.policy||!a.price.schedule?.length)throw new Error("Existing application requires a verified pricing review.");
     const rows=a.price.schedule;sum+=a.policy.frequency==="WEEKLY"?Math.max(...rows.map((_,i)=>rows.slice(i,i+4).reduce((total,r)=>total+r.paymentPesewas,0))):Math.max(...rows.map(r=>r.paymentPesewas));
@@ -599,7 +600,7 @@ export function cancelApplication(state:ControlState,actorId:string,id:string,re
   const actor=actorOf(state,actorId),permissions=permissionsOf(state,actor);
   if(actor.roleId==="super"||permissions.includes("lending.originate")||!permissions.some(p=>p==="lending.branch_review"||p==="lending.head_office"))throw new Error("Independent cancellation approver required.");
   const app=state.applications.find(a=>a.id===id&&a.status==="approved");
-  if(!app)throw new Error("Only an approved, unreleased file may be cancelled.");
+  if(!app||state.servicing?.accounts.some(a=>a.applicationId===id)||state.servicing?.plans.some(p=>p.applicationId===id&&p.status==="planned"))throw new Error("Only an approved file without a release plan or account may be cancelled.");
   branchOk(state,actor,app.branchId,false);
   if([app.originatedBy,app.decidedBy].includes(actor.id))throw new Error("A different approver must cancel this file.");
   app.decisionReason=decisionNote(reason);app.cancelledBy=actor.id;app.cancelledAt=new Date().toISOString();app.updatedAt=app.cancelledAt;app.status="cancelled";
@@ -728,7 +729,7 @@ export function publicState(state: ControlState, viewer: Staff) {
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],
     invites: viewer.roleId==="super" ? state.invites.map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now())})).reverse() : [],
-    postingEnabled: false,
+    postingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true" && process.env.FINANCIAL_POSTING_ENABLED === "true",
     smsEnabled: false,
     customerOnboardingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true"
   };

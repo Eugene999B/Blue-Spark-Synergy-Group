@@ -1,6 +1,7 @@
 "use client";
 import CustomerWorkspace from "./customer-workspace";
 import SmsCentre from "./sms-centre";
+import LoanAccounts from "./loan-accounts";
 import TermsSettings from "./terms-settings";
 import {Eye,EyeOff} from "lucide-react";
 import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react";
@@ -27,12 +28,13 @@ type State={
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
  {key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
   {key:"account",title:"My account",icon:LockKeyhole},
   {key:"journals",title:"Journal preparation",icon:FileText},
   {key:"settings",title:"Settings",icon:Settings2},
+  {key:"loan-accounts",title:"Loan accounts",icon:Wallet},
   {key:"terms",title:"Terms & agreements",icon:FileText,need:"staff.grant_admin"},
   {key:"finance",title:"Portfolio reports",icon:LayoutDashboard},
   {key:"accounting",title:"Accounting",icon:Wallet},
@@ -72,7 +74,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
   const customerServices=can("customers.write")||can("customers.support")||loan;
-  const allowed=tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const allowed=tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
     {["organization","branches","business-policy","products","security","terms"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
@@ -81,6 +83,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
     {notice&&<div className="st-feedback" role="status"><Check size={16}/>{notice}</div>}
     <section className={tab==="overview"?"bs-overview":"st-work bs-work-card"}>
         {tab==="overview"&&<Overview state={state} navigate={navigate}/>}
+        {tab==="loan-accounts"&&allowed&&<LoanAccounts viewer={state.viewer}/>}
         {tab==="terms"&&allowed&&<TermsSettings/>}
         {tab==="settings"&&<SettingsLinks permissions={state.viewer.permissions}/>}
         {tab==="customer-services"&&allowed&&<CustomerWorkspace mode="work" permissions={state.viewer.permissions} superAdmin={state.viewer.roleId==="super"}/>}
