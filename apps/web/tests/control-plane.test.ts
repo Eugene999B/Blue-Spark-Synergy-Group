@@ -66,7 +66,7 @@ const inputLoan={customerId:customer.id,productId:draft.id,principalPesewas:1000
 assert.throws(()=>saveApplication(state,manager.id,inputLoan,flatContract),/permission/);
 const application=saveApplication(state,officer.id,inputLoan,flatContract);
 assert.throws(()=>submitApplication(state,officer.id,application.id,flatContract),/Verified customer identity/);
-portal(state).kyc.push({customerId:customer.id,requestedAt:new Date().toISOString(),status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedBy:head.id,verifiedAt:new Date().toISOString()});
+portal(state).kyc.push({customerId:customer.id,requestedAt:new Date().toISOString(),status:"verified",method:"authorized_biometric",reference:"AUTHORIZED-FIXTURE",verifiedBy:head.id,verifiedAt:new Date().toISOString()});
 recordIdentityReview(state,manager.id,customer.id,"REF-LEGACY");
 submitApplication(state,officer.id,application.id,flatContract);
 assert.equal(application.identityReviewedBy,head.id);
@@ -185,4 +185,5 @@ assert.equal(emergencyAdminAvailable(state,admin.phone,recoveryDigest),false);
 assert.throws(()=>recoverAdministrator(state,admin.phone,recoveryDigest,"Another-Password-88","other-hash"),/invalid, expired or already used/);
 assert.ok(!JSON.stringify(publicState(state,admin)).includes(recoveryDigest));
 console.log("Administrator emergency recovery: role restriction, time bound, permanent password, one-time consumption, invalidation passed.");
+
 

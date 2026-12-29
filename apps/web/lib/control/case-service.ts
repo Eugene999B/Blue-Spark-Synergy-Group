@@ -21,6 +21,7 @@ export async function profileFor(s:ControlState,staff:Staff,p:Permission[],id:st
 }
 export async function attachEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,body:Record<string,unknown>,vault?:EvidenceVault){
  const c=evidenceScope(s,staff,p,id,true);const file=parseEvidence(body.kind,body.mime,body.data);const data=cases(s);
+ if(["ghana-card-front","ghana-card-back"].includes(file.kind))throw new Error("Ghana Card copies are not accepted for identity verification. Use the authorized biometric process.");
  if(file.kind==="reconciliation-proof")throw new Error("Upload reconciliation proof from loan accounts.");
  if(data.evidence.filter(f=>f.customerId===id&&!f.applicationId).length>=40)throw new Error("Customer evidence limit reached. Contact compliance for retention review.");
  // Changing identity evidence cannot silently replace evidence used for a verified account.
@@ -40,7 +41,7 @@ export async function attachServicingEvidence(s:ControlState,staff:Staff,p:Permi
  await requireVault(vault).put(meta.id,file.bytes);data.evidence.push(meta);audit(s,staff,"loan.evidence_upload",id+" / "+file.kind);return meta;
 }
 export async function readEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,vault?:EvidenceVault){
- const file=cases(s).evidence.find(f=>f.id===id&&!f.archivedAt);if(!file)throw new Error("File unavailable.");evidenceScope(s,staff,p,file.customerId);if(file.applicationId)servicingScope(s,staff,p,file.applicationId);if(file.kind==="reconciliation-proof"&&!p.includes("finance.read"))throw new Error("Finance access required.");const bytes=await requireVault(vault).get(id);audit(s,staff,"customer.evidence_download","Customer "+file.customerId+" / "+file.kind);return {file,bytes};
+ const file=cases(s).evidence.find(f=>f.id===id&&!f.archivedAt);if(!file||["ghana-card-front","ghana-card-back"].includes(file.kind))throw new Error("File unavailable for ordinary access. Contact compliance for retention review.");evidenceScope(s,staff,p,file.customerId);if(file.applicationId)servicingScope(s,staff,p,file.applicationId);if(file.kind==="reconciliation-proof"&&!p.includes("finance.read"))throw new Error("Finance access required.");const bytes=await requireVault(vault).get(id);audit(s,staff,"customer.evidence_download","Customer "+file.customerId+" / "+file.kind);return {file,bytes};
 }
 export function termsView(s:ControlState){return {title:defaultTermsTitle,text:defaultTerms,versions:cases(s).terms};}
 export function publishTerms(s:ControlState,staff:Staff,title:unknown,content:unknown,reviewed:unknown){
@@ -82,3 +83,4 @@ export async function issueFinancialDocument(s:ControlState,staff:Staff,p:Permis
  const issued:IssuedDocument={id:"BS-"+randomBytes(8).toString("hex").toUpperCase(),token:randomBytes(24).toString("hex"),applicationId:id,customerId:a.customerId,kind,issuedAt:new Date().toISOString(),issuedBy:staff.id,revision,sha256:"",transactionId:t?.id};
  const bytes=Buffer.from(t?await transactionReceipt(s,t,issued):await accountStatement(s,id,issued));issued.sha256=createHash("sha256").update(bytes).digest("hex");await storage.put(issued.id,bytes);data.issued.push(issued);audit(s,staff,"document.issue",issued.id+" "+kind);return {issued,bytes};
 }
+

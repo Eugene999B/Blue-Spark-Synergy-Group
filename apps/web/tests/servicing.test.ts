@@ -14,7 +14,7 @@ function fixture(){
  const data=cases(s);data.profiles.push({customerId:"c",vaultId:"x",identityHash:"hash",updatedAt:"now",updatedBy:"officer",version:1});
  for(const kind of ["portrait","ghana-card-front","ghana-card-back","bank-statement","signed-agreement","transaction-proof"] as const)data.evidence.push({id:kind,customerId:"c",kind,mime:"application/pdf",size:10,createdAt:"9999-01-01",createdBy:maker.id});
  data.terms.push({version:1,title:"Terms",text:"Test",publishedAt:"now",publishedBy:"admin"});
- portal(s).kyc.push({customerId:"c",status:"verified",requestedAt:"now",reference:"verified",verifiedAt:"now",verifiedBy:"verifier"});
+ portal(s).kyc.push({customerId:"c",status:"verified",method:"authorized_biometric",requestedAt:"now",reference:"verified",verifiedAt:"now",verifiedBy:"verifier"});
  const a={id:"app",customerId:"c",productId:"P",branchId:"b",principalPesewas:100000,termMonths:2,status:"approved",originatedBy:"officer",termsVersion:1,identityReviewedBy:"verifier",repaymentPesewas:120000,interestPesewas:20000,feePesewas:1000,policy:{...blankProduct("P"),frequency:"MONTHLY",lateAnnualRatePercent:"0",allowPartial:true},price:{processingFeePesewas:1000,collateralPesewas:5000,riskPremiumPesewas:0,netBeforeOldLoanPesewas:94000,schedule:[1,2].map(number=>({number,principalPesewas:50000,interestPesewas:10000,paymentPesewas:60000,principalBalancePesewas:100000-number*50000}))}} as Application;
  s.applications.push(a);const mapping={cash:"cash",principal:"principal",fee:"fee",interest:"interest",collateral:"collateral"};
  s.ledgerAccounts=(["cash","principal","fee","interest","collateral"] as const).map(id=>({id,code:id,name:id,type:id==="cash"||id==="principal"?"ASSET":id==="collateral"?"LIABILITY":"INCOME",active:true}));
@@ -72,4 +72,17 @@ test("precise currency input, overdue balances and exclusive PAR buckets",()=>{
  assert.equal(exactPesewas("12.34"),1234);assert.equal(exactPesewas("1.005"),0);assert.equal(exactPesewas("1e3"),0);
  const {s,reviewer,rp,tx}=fixture();const t=tx("release",94000,"RISK-REL");reviewTransaction(s,reviewer,rp,t.id,true,"",true);const ac=s.servicing!.accounts[0];ac.dues[0].date="2025-01-01";ac.dues[1].date="2025-04-01";
  const m=accountMetrics(ac,"2025-02-02");assert.equal(m.daysPastDue,32);assert.equal(m.overdue,60000);const r=portfolioRisk([ac],"2025-02-02");assert.equal(r.par30Percent,100);assert.equal(r.bands.reduce((n,b)=>n+b.count,0),1);assert.equal(r.bands.reduce((n,b)=>n+b.principal,0),100000);assert.equal(portfolioRisk([]).par30Percent,null);
+});
+
+import {repaymentHistory,requestCeiling} from "../lib/control/credit-history.ts";
+test("credit history uses only matured schedule and unreversed confirmed repayments",()=>{
+ const {s,reviewer,rp,tx}=fixture();assert.equal(repaymentHistory(s,"c").onTimePercent,null);
+ const post=(t:ReturnType<typeof tx>)=>reviewTransaction(s,reviewer,rp,t.id,true,"",true);
+ post(tx("release",94000,"HIST-REL"));const ac=s.servicing!.accounts[0];ac.dues[0].date=today;ac.dues[1].date=today;
+ assert.equal(repaymentHistory(s,"c").onTimePercent,0);
+ const first=tx("payment",60000,"HIST-PAY1");post(first);
+ assert.equal(repaymentHistory(s,"c").onTimePercent,50);
+ const end=tx("payment",60000,"HIST-PAY2");post(end);
+ const h=repaymentHistory(s,"c");assert.equal(h.onTimePercent,100);assert.equal(h.settled,1);
+ assert.equal(requestCeiling(s,"c").tier,"initial");assert.equal(repaymentHistory(s,"other").onTimePercent,null);
 });

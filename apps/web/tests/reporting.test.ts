@@ -43,3 +43,24 @@ decideJournal(state,superUser,permissionsOf(state,superUser),journal.id,true,"")
 assert.equal(exportRows(state,accountant,permissionsOf(state,accountant),"journals").length,3);
 assert.throws(()=>decideJournal(state,superUser,permissionsOf(state,superUser),journal.id,true,""));
 console.log("Balanced journal validation, branch isolation, maker-checker review and journal exports passed.");
+
+import {postJournal,prepareJournalReversal} from "../lib/control/journal.ts";
+import {financialReport,financialRows} from "../lib/control/financial-statements.ts";
+const today=new Date().toISOString().slice(0,10),adminP=permissionsOf(state,superUser),acctP=permissionsOf(state,accountant);
+assert.equal(financialReport(state,accountant,acctP,"2026-12-01",today).postedCount,0);
+assert.throws(()=>financialReport(state,officer,permissionsOf(state,officer),"2026-12-01",today));
+assert.throws(()=>postJournal(state,superUser,adminP,journal.id,"EVID-001",true,false));
+assert.throws(()=>postJournal(state,accountant,[...acctP,"finance.review"],journal.id,"EVID-001",true,true));
+postJournal(state,superUser,adminP,journal.id,"EVID-001",true,true);
+let statement=financialReport(state,accountant,acctP,"2026-12-01",today);
+assert.equal(statement.assets,125);assert.equal(statement.liabilities,125);assert.equal(statement.surplus,0);assert.equal(statement.difference,0);
+assert.equal(financialReport(state,{...accountant,branchId:"two"},acctP,"2026-12-01",today).assets,0);
+assert.ok(financialRows(statement).length>5);
+const reversal=prepareJournalReversal(state,accountant,acctP,journal.id,today,"JR-REV","Correct originating entry");
+decideJournal(state,superUser,adminP,reversal.id,true,"");
+assert.throws(()=>postJournal(state,superUser,adminP,reversal.id,"EVID-001",true,true));
+postJournal(state,superUser,adminP,reversal.id,"EVID-002",true,true);
+statement=financialReport(state,accountant,acctP,today,today);
+assert.equal(statement.assets,0);assert.equal(statement.liabilities,0);assert.equal(statement.closingDebit,0);assert.equal(journal.reversedById,reversal.id);
+assert.equal(financialReport(state,accountant,acctP,"2026-12-01",today).postedCount,2);
+console.log("Posted statements, scope, source uniqueness, posting gate and exact journal reversals passed.");

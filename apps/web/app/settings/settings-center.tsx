@@ -8,7 +8,7 @@ import {useEffect,useMemo,useState,type ChangeEvent,type FormEvent} from "react"
 import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,ShieldCheck,SlidersHorizontal,Users,Wallet,ArrowRight,LogOut,Send,MailCheck,LayoutDashboard,FileText,Calculator,Search} from "lucide-react";
 import "./settings.css";
 import {WorkspaceShell,SettingsLinks} from "../../components/workspace-shell";
-import {Portfolio,Accounting,ExportCentre,Documents,JournalRegister,type Report,type SmsRow} from "./management";
+import {Portfolio,Accounting,FinancialStatements,ExportCentre,Documents,JournalRegister,type Report,type SmsRow} from "./management";
 import type {JournalDraft} from "../../lib/control/journal";
 import type {LedgerAccount} from "../../lib/control/reporting";
 import type {Application} from "../../lib/control/engine";
@@ -32,7 +32,7 @@ type Tab="loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
  {key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
   {key:"account",title:"My account",icon:LockKeyhole},
-  {key:"journals",title:"Journal preparation",icon:FileText},
+  {key:"journals",title:"Manual journals",icon:FileText},
   {key:"settings",title:"Settings",icon:Settings2},
   {key:"loan-accounts",title:"Loan accounts",icon:Wallet},
   {key:"terms",title:"Terms & agreements",icon:FileText,need:"staff.grant_admin"},
@@ -90,8 +90,8 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="customer-access"&&allowed&&<CustomerWorkspace mode="settings" permissions={state.viewer.permissions} superAdmin={true}/>}
         {tab==="finance"&&finance&&<Portfolio report={state.report}/>}
         {tab==="account"&&<MyAccount state={state} onSaved={async()=>{await reload();setNotice("Password changed.");}}/>}
-        {tab==="journals"&&can("finance.read")&&<JournalRegister accounts={state.ledgerAccounts||[]} branches={state.branches} rows={state.journalDrafts||[]} viewer={state.viewer} onSubmit={async v=>{await call("accounting/journals",v);await reload();setNotice("Journal submitted for independent review.");}} onDecide={async v=>{await call("accounting/journals/decide",v);await reload();setNotice("Journal review recorded.");}}/>}
-        {tab==="accounting"&&can("finance.read")&&<Accounting accounts={state.ledgerAccounts||[]} canManage={can("finance.reconcile")&&can("scope.all")} onSave={async value=>{await call("accounting/accounts",value);await reload();setNotice("Account created.");}}/>}
+        {tab==="journals"&&can("finance.read")&&<JournalRegister accounts={state.ledgerAccounts||[]} branches={state.branches} rows={state.journalDrafts||[]} viewer={state.viewer} onSubmit={async v=>{await call("accounting/journals",v);await reload();setNotice("Journal submitted for independent review.");}} onDecide={async v=>{await call("accounting/journals/decide",v);await reload();setNotice("Journal review recorded.");}} postingEnabled={state.postingEnabled} onPost={async v=>{await call("accounting/journals/post",v);await reload();setNotice("Journal posted.");}} onReverse={async v=>{await call("accounting/journals/reversal",v);await reload();setNotice("Correction submitted.");}}/>}
+        {tab==="accounting"&&can("finance.read")&&<><FinancialStatements/><Accounting accounts={state.ledgerAccounts||[]} canManage={can("finance.reconcile")&&can("scope.all")} onSave={async value=>{await call("accounting/accounts",value);await reload();setNotice("Account created.");}}/></>}
         {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} branches={state.branches} onRefresh={reload} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
         {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer}/>}
         {tab==="documents"&&loan&&<Documents apps={state.applications||[]}/>}
@@ -312,3 +312,4 @@ function MyAccount({state,onSaved}:{state:State;onSaved:()=>Promise<void>}){
  const [currentPassword,setCurrent]=useState(""),[password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
  return <><div className="bs-section-head"><div><h2>{state.viewer?.name}</h2><p>{state.roles.find(r=>r.id===state.viewer?.roleId)?.name||"Staff"}</p></div></div><form className="bs-invite-form" onSubmit={async e=>{e.preventDefault();setError("");if(password!==confirm){setError("Passwords must match.");return;}setBusy(true);try{await call("password",{currentPassword,password});setCurrent("");setPassword("");setConfirm("");await onSaved();}catch(e){setError(e instanceof Error?e.message:"Change failed.");}finally{setBusy(false);}}}><h3>Change password</h3><div className="st-fields"><label>Current password<input required type="password" autoComplete="current-password" value={currentPassword} onChange={e=>setCurrent(e.target.value)}/></label><label>New password<input required type="password" autoComplete="new-password" minLength={state.security.passwordMinLength} maxLength={200} value={password} onChange={e=>setPassword(e.target.value)}/></label><label>Confirm password<input required type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)}/></label></div>{error&&<p className="calc-error" role="alert">{error}</p>}<button className="st-primary" disabled={busy}>Change password</button></form></>;
 }
+

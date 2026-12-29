@@ -34,7 +34,7 @@ test("verified phone enrollment creates one account; sessions cannot access othe
 test("requests require verified evidence and real policy bounds; branch-scoped support and staff changes",()=>{
  const {state,admin,officer,other}=fixture(),p=portal(state);const c=createCustomer(state,officer.id,{name:"Test Customer",phone:"0244000091",branchId:"a"});requestKyc(state,c);
  assert.throws(()=>requestLoan(state,c,{productId:"x"}),/verified identity/);
- Object.assign(p.kyc[0],{status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedAt:new Date(now).toISOString(),verifiedBy:admin.id});p.firstLoanLimitPesewas=80000;state.products.push({...blankProduct("TEST"),id:"x",name:"Test",status:"approved",pricingVerified:true,minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6});
+ Object.assign(p.kyc[0],{status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedAt:new Date(now).toISOString(),verifiedBy:admin.id});assert.throws(()=>requestLoan(state,c,{productId:"x"}),/verified identity/);p.kyc[0].method="authorized_biometric";p.firstLoanLimitPesewas=80000;state.products.push({...blankProduct("TEST"),id:"x",name:"Test",status:"approved",pricingVerified:true,minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6});
  state.businessPolicies.push({id:"pol",version:1,status:"approved",proposedBy:admin.id,createdAt:new Date().toISOString(),minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6} as any);
  assert.throws(()=>requestLoan(state,c,{productId:"x",principalPesewas:100001,termMonths:2,purpose:"Stock"}),/eligible/);
  const r=requestLoan(state,c,{productId:"x",principalPesewas:50000,termMonths:2,purpose:"Stock"});assert.equal(r.status,"new");assert.throws(()=>requestLoan(state,c,{productId:"x",principalPesewas:50000,termMonths:2,purpose:"Stock"}),/current application/);
@@ -48,3 +48,4 @@ test("signed bridge rejects mutations and stale requests; simple PINs rejected",
  const at=String(now),nonce="a".repeat(48),body='{"action":"state"}',sig=bridgeSignature(key,at,nonce,body);assert.ok(validBridge(key,at,nonce,body,sig,now));assert.ok(!validBridge(key,at,nonce,body+" ",sig,now));assert.ok(!validBridge(key,at,nonce,body,sig,now+31000));assert.ok(!validPin("123456"));assert.ok(!validPin("111111"));assert.ok(validPin("385192"));
  const {state}=fixture(),p=portal(state);assert.equal(limitPortal(p,"key",now,1,60000),true);assert.equal(limitPortal(p,"key",now,1,60000),false);
 });
+

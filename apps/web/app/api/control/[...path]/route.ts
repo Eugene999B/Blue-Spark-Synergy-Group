@@ -1,7 +1,8 @@
 import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
 import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from "../../../../lib/control/customer-portal";
 import {changeStaffAssignment} from "../../../../lib/control/engine";
-import {journalView,createJournal,decideJournal,type JournalLine} from "../../../../lib/control/journal";
+import {financialReport,financialRows} from "../../../../lib/control/financial-statements";
+import {journalView,createJournal,decideJournal,postJournal,prepareJournalReversal,type JournalLine} from "../../../../lib/control/journal";
 import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
 import {cases,assertCaseReady,currentTerms,evidenceScope,loanScope,completeness} from "../../../../lib/control/case-files";
 import {saveProfile,profileFor,attachEvidence,attachServicingEvidence,readEvidence,termsView,publishTerms,loadProfile,issueDocument,kycPdf,issueFinancialDocument} from "../../../../lib/control/case-service";
@@ -79,11 +80,12 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="servicing") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="servicing"&&name!=="accounting/statements") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
       if(name==="sms-centre"){if(!staff||staff.mustChangePassword||staff.roleId!=="super")return json({error:"Administrator access required."},403);return json({...smsCentreView(state,staff,process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now()),noticeEnabled:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
+      if(name==="accounting/statements"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);const params=new URL(request.url).searchParams;return json(financialReport(state,staff,permissionsOf(state,staff),String(params.get("from")||""),String(params.get("to")||"")));}
       if(name==="servicing"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(servicingView(state,staff,permissionsOf(state,staff)));}
       if(name==="portal"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json({...staffPortalView(state,staff,permissionsOf(state,staff)),live:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",verifiedEvidenceAvailable:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",smsAvailable:process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
@@ -332,6 +334,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         const first=body.firstLoanLimitPesewas===null?undefined:Number(body.firstLoanLimitPesewas);
         const policy=state.businessPolicies.find(p=>p.status==="approved");
         if(first!==undefined&&(!Number.isSafeInteger(first)||first<=0||!policy||first<policy.minPrincipalPesewas||first>policy.maxPrincipalPesewas))throw new Error("Initial loan limit must be within the approved business policy.");
+        if(body.repeatPolicy!==undefined){const raw=body.repeatPolicy as Record<string,unknown>|null;if(raw===null){data.repeatLoanPolicy=undefined;}else{const limit=Number(raw.limitPesewas),count=Number(raw.minMaturedInstalments),percent=Number(raw.minOnTimePercent);if(!first||!policy||!Number.isSafeInteger(limit)||limit<first||limit>policy.maxPrincipalPesewas||!Number.isInteger(count)||count<1||count>120||!Number.isInteger(percent)||percent<1||percent>100)throw new Error("Set repeat limit within approved policy, minimum history and percentage.");data.repeatLoanPolicy={limitPesewas:limit,minMaturedInstalments:count,minOnTimePercent:percent,version:(data.repeatLoanPolicy?.version||0)+1,updatedAt:new Date().toISOString(),updatedBy:staff.id};}}
         data.firstLoanLimitPesewas=first;data.enabled=body.enabled===true;data.allowNew=body.allowNew===true;record(state,staff.id,"portal.policy","Customer access settings updated");return json({ok:true});
        }
        const c=scopedCustomer(state,staff,p,String(body.customerId||""));
@@ -351,7 +354,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        }
        if(name==="portal/kyc/review"){
         if(!p.includes("customers.write")&&!p.includes("lending.branch_review")&&!p.includes("lending.head_office"))throw new Error("Verification review permission required.");
-        const k=data.kyc.find(k=>k.customerId===c.id);if(!k||!["requested","reviewing","returned"].includes(k.status))throw new Error("Verification case not found.");
+        const k=data.kyc.find(k=>k.customerId===c.id);if(!k||!["requested","reviewing","returned"].includes(k.status)&&!(k.status==="verified"&&k.method!=="authorized_biometric"))throw new Error("Verification case not found.");
         const decision=String(body.decision||"");
         if(decision==="reviewing"){k.status="reviewing";}
         else if(decision==="returned"){const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");k.status="returned";k.note=note;}
@@ -361,7 +364,8 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
          if(c.createdBy===staff.id||staff.roleId==="super")throw new Error("Use an independent identity reviewer.");
          if(!completeness(state,c.id).ready)throw new Error("Complete KYC evidence before recording verification.");
          const ref=String(body.reference||"").trim();if(!/^[A-Za-z0-9._/-]{8,80}$/.test(ref)||body.attest!==true||/^GHA[-0-9]+$/i.test(ref))throw new Error("Enter the authorized provider's result reference and confirm the checks.");
-         k.status="verified";k.reference=ref;k.verifiedBy=staff.id;k.verifiedAt=new Date().toISOString();c.portalBindingVerifiedAt=k.verifiedAt;c.identityReviewRef=ref;c.identityReviewedBy=staff.id;
+         if(data.kyc.some(other=>other.customerId!==c.id&&other.reference===ref))throw new Error("Provider reference already recorded for another customer.");
+         k.status="verified";k.method="authorized_biometric";k.reference=ref;k.verifiedBy=staff.id;k.verifiedAt=new Date().toISOString();c.portalBindingVerifiedAt=k.verifiedAt;c.identityReviewRef=ref;c.identityReviewedBy=staff.id;
         }else throw new Error("Invalid verification decision.");
         record(state,staff.id,"portal.kyc_review",k.status);return json({ok:true});
        }
@@ -385,6 +389,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        const draft=createJournal(state,staff,permissionsOf(state,staff),{branchId:String(body.branchId||""),date:String(body.date||""),reference:String(body.reference||""),description:String(body.description||""),lines:Array.isArray(body.lines)?body.lines as JournalLine[]:[]});return json({ok:true,id:draft.id});
       }
       if(name==="accounting/journals/decide"){decideJournal(state,staff,permissionsOf(state,staff),String(body.id||""),body.approve===true,String(body.reason||""));return json({ok:true});}
+      if(name==="accounting/journals/post"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");postJournal(state,staff,perms,String(body.id||""),String(body.sourceReference||""),body.attested===true,postingAllowed());return json({ok:true});}
+      if(name==="accounting/journals/reversal"){const j=prepareJournalReversal(state,staff,perms,String(body.id||""),String(body.date||""),String(body.reference||""),String(body.reason||""));return json({ok:true,id:j.id});}
+      if(name==="accounting/statements/export"){const r=financialReport(state,staff,perms,String(body.from||""),String(body.to||""));recordExport(state,staff.id,"financial-statements");return new Response(csv(financialRows(r)),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="blue-spark-financial-statements.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
       if(name==="accounting/accounts"){addLedgerAccount(state,staff.id,{code:String(body.code||""),name:String(body.name||""),type:String(body.type||"")});return json({ok:true});}
       if(name==="exports"){
         const kind=String(body.kind||""),p=permissionsOf(state,staff);
@@ -419,4 +426,5 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     });
   } catch (error) { return fail(error); }
 }
+
 

@@ -567,7 +567,7 @@ export function submitApplication(state:ControlState,actorId:string,applicationI
   const actor=requirePermission(state,actorId,"lending.originate");const app=state.applications.find(a=>a.id===applicationId);
   if(!app||app.status!=="draft"||app.originatedBy!==actor.id)throw new Error("You can only submit your own draft.");
   const customer=state.customers.find(c=>c.id===app.customerId&&c.active);
-  const verified=state.customerPortal?.kyc.find(k=>k.customerId===customer?.id&&k.status==="verified"&&k.reference&&k.verifiedBy&&k.verifiedAt);
+  const verified=state.customerPortal?.kyc.find(k=>k.customerId===customer?.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedBy&&k.verifiedAt);
   if(!customer||!verified?.verifiedBy||verified.verifiedBy===customer.createdBy||verified.verifiedBy===actorId)throw new Error("Verified customer identity and independent evidence reviewer are required.");
   if(!app.incomeEvidenceRef||!app.guarantorEvidence||app.externalDebtPesewas===undefined)throw new Error("Income, debt and guarantor evidence are required.");
   const product=state.products.find(p=>p.id===app.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("The product is no longer approved. Choose a current product.");
@@ -724,7 +724,7 @@ export function publicState(state: ControlState, viewer: Staff) {
     roles: state.roles,
     businessPolicies: permissions.has("organization.write")||permissions.has("products.approve")||permissions.has("products.propose")||applicationRead ? state.businessPolicies : [],
     products: state.products.filter(p => p.status === "approved" || permissions.has("products.propose") || permissions.has("products.approve")),
-    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&state.customerPortal?.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.reference&&k.verifiedBy&&k.verifiedAt)?"verified":undefined,identityReviewedBy:applicationRead?state.customerPortal?.kyc.find(k=>k.customerId===c.id&&k.status==="verified")?.verifiedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
+    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&state.customerPortal?.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedBy&&k.verifiedAt)?"verified":undefined,identityReviewedBy:applicationRead?state.customerPortal?.kyc.find(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric")?.verifiedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
     applications: applicationRead ? state.applications.filter(a => branch(a.branchId) && (!permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || a.originatedBy===viewer.id)).map(a=>({...a,servicingStatus:state.servicing?.accounts.some(ac=>ac.applicationId===a.id)?(state.servicing.accounts.find(ac=>ac.applicationId===a.id)!.dues.every(d=>d.paymentPesewas===d.principalPaid+d.interestPaid)?"settled":"released"):undefined,guarantorEvidence:a.guarantorEvidence?.map(g=>({...g,phone:maskPhone(g.phone)}))})) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],
@@ -775,3 +775,4 @@ export function addLedgerAccount(state:ControlState,actorId:string,input:{code:s
  state.ledgerAccounts??=[];if(state.ledgerAccounts.some(a=>a.code===code))throw new Error("Account code already exists.");
  state.ledgerAccounts.push({id:crypto.randomUUID(),code,name,type:input.type as LedgerAccount["type"],active:true});audit(state,actorId,"accounting.account",code+" created");
 }
+

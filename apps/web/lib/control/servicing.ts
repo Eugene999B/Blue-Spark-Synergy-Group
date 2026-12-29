@@ -23,7 +23,7 @@ export function servicingScope(s:ControlState,staff:Staff,p:readonly string[],id
 function requireAction(s:ControlState,staff:Staff,p:readonly string[],id:string,permission:string){const a=servicingScope(s,staff,p,id);if(!p.includes(permission))throw new Error("Permission required.");return a;}
 function mapping(s:ControlState,m:Mapping|undefined){if(!m||typeof m!=="object")throw new Error("Set the loan accounting mapping in Settings.");const fields=[["cash","ASSET"],["principal","ASSET"],["interest","INCOME"],["fee","INCOME"],["collateral","LIABILITY"]] as const;
  if(new Set(fields.map(([k])=>m[k])).size!==fields.length||fields.some(([k,t])=>!s.ledgerAccounts?.some(a=>a.id===m[k]&&a.type===t&&a.active)))throw new Error("Choose five distinct, active accounts of the correct type.");return {...m};}
-export function saveMapping(s:ControlState,staff:Staff,p:readonly string[],input:Mapping){if(staff.roleId!=="super"||!p.includes("scope.all")||staff.branchId!==null)throw new Error("Administrator access required.");data(s).mapping=mapping(s,input);audit(s,staff,"loan.mapping","Loan account mapping updated");}
+export function saveMapping(s:ControlState,staff:Staff,p:readonly string[],input:Mapping){if(staff.roleId!=="super"||!p.includes("scope.all")||staff.branchId!==null)throw new Error("Administrator access required.");const m=mapping(s,input);if(s.journalDrafts?.some(j=>j.status==="posted"&&j.lines.some(l=>[m.principal,m.interest,m.fee,m.collateral].includes(l.accountId))))throw new Error("Select dedicated loan control accounts without manual journal activity.");data(s).mapping=m;audit(s,staff,"loan.mapping","Loan account mapping updated");}
 function audit(s:ControlState,staff:Staff,action:string,detail:string){s.audit.unshift({at:new Date().toISOString(),actorId:staff.id,action,detail});}
 export function openPlan(s:ControlState,id:string){return s.servicing?.plans.find(x=>x.applicationId===id&&x.status==="planned");}
 export function accountFor(s:ControlState,id:string){return s.servicing?.accounts.find(x=>x.applicationId===id);}
@@ -31,7 +31,7 @@ export function outstanding(a:LoanAccount){return a.dues.reduce((n,r)=>n+r.payme
 export function nextDue(a:LoanAccount){return a.dues.find(r=>r.paymentPesewas>r.principalPaid+r.interestPaid);}
 export function isSettled(s:ControlState,id:string){const a=accountFor(s,id);return !!a&&outstanding(a)===0;}
 function approved(s:ControlState,a:Application){
- if(a.status!=="approved"||!a.price||!a.policy||!a.termsVersion||!completeness(s,a.customerId).ready||!s.customers.some(c=>c.id===a.customerId&&c.active)||!s.customerPortal?.kyc.some(k=>k.customerId===a.customerId&&k.status==="verified"&&k.verifiedAt&&k.reference&&k.verifiedBy===a.identityReviewedBy))throw new Error("Approved file, versioned terms and independently verified KYC required.");
+ if(a.status!=="approved"||!a.price||!a.policy||!a.termsVersion||!completeness(s,a.customerId).ready||!s.customers.some(c=>c.id===a.customerId&&c.active)||!s.customerPortal?.kyc.some(k=>k.customerId===a.customerId&&k.status==="verified"&&k.method==="authorized_biometric"&&k.verifiedAt&&k.reference&&k.verifiedBy===a.identityReviewedBy))throw new Error("Approved file, versioned terms and independently verified KYC required.");
  if(!cases(s).terms.some(t=>t.version===a.termsVersion))throw new Error("Agreement terms version unavailable.");
  if(!s.branches.some(b=>b.id===a.branchId&&b.active))throw new Error("Branch is closed.");
  if(![a.principalPesewas,a.interestPesewas,a.repaymentPesewas,a.price.processingFeePesewas,a.price.collateralPesewas,a.price.netBeforeOldLoanPesewas].every(n=>Number.isSafeInteger(n)&&n>=0)||a.principalPesewas+a.interestPesewas!==a.repaymentPesewas||a.price.processingFeePesewas!==a.feePesewas||a.price.riskPremiumPesewas!==0||a.price.netBeforeOldLoanPesewas<=0||a.price.netBeforeOldLoanPesewas+a.price.processingFeePesewas+a.price.collateralPesewas!==a.principalPesewas)throw new Error("Release figures do not reconcile.");
@@ -70,7 +70,7 @@ export function createTransaction(s:ControlState,staff:Staff,p:readonly string[]
  validDate(x.date);if(x.date>today())throw new Error("Actual transaction date cannot be in the future.");
  if(!["cash","bank","momo"].includes(x.method))throw new Error("Choose the actual external payment method.");
  const reference=String(x.reference||"").trim().toUpperCase();if(!/^[A-Z0-9][A-Z0-9 /_.-]{3,69}$/.test(reference))throw new Error("Enter a valid external transaction reference.");
- const d=data(s);if(d.transactions.some(t=>t.status!=="returned"&&(t.reference===reference||t.applicationId===a.id&&t.status==="pending")))throw new Error("Duplicate reference or unresolved pending transaction.");
+ const d=data(s);if(s.journalDrafts?.some(j=>j.status==="posted"&&j.sourceReference===reference)||d.transactions.some(t=>t.status!=="returned"&&(t.reference===reference||t.applicationId===a.id&&t.status==="pending")))throw new Error("Duplicate reference or unresolved pending transaction.");
  const evidence=txEvidence(s,a,x.evidenceId);if(d.transactions.some(t=>t.status!=="returned"&&t.evidenceId===evidence.id))throw new Error("This evidence was already used for a transaction.");
  let planId:string|undefined;
  if(x.kind==="release"){approved(s,a);const plan=openPlan(s,a.id);if(!plan||accountFor(s,a.id)||plan.releaseDate!==x.date||plan.revision!==revisionOf(a)||x.amountPesewas!==a.price!.netBeforeOldLoanPesewas)throw new Error("Match the current release plan, date and net proceeds.");agreement(s,a,plan,String(x.agreementId||""),String(x.signedEvidenceId||""));planId=plan.id;}
@@ -107,7 +107,7 @@ export function reviewTransaction(s:ControlState,staff:Staff,p:readonly string[]
  const d=data(s),t=d.transactions.find(t=>t.id===id);if(!t||t.status!=="pending"||t.createdBy===staff.id||!p.includes("finance.review")||!p.includes("finance.read")||!scope(staff,p,t.branchId))throw new Error("An independent finance reviewer must decide this transaction.");
  if(!confirm){if(reason.trim().length<5||reason.length>180)throw new Error("Enter a return reason.");t.status="returned";t.decisionReason=reason.trim();t.reviewedAt=new Date().toISOString();t.reviewedBy=staff.id;audit(s,staff,"loan.transaction_return",id);return;}
  if(!enabled)throw new Error("Financial posting has not been commissioned. No transaction can be confirmed.");
- if(t.date>today()||d.transactions.some(x=>x.id!==t.id&&x.status==="posted"&&(x.reference===t.reference||x.evidenceId===t.evidenceId||x.applicationId===t.applicationId&&x.date>t.date)))throw new Error("Transaction conflicts with a confirmed entry.");
+ if(t.date>today()||s.journalDrafts?.some(j=>j.status==="posted"&&j.sourceReference===t.reference)||d.transactions.some(x=>x.id!==t.id&&x.status==="posted"&&(x.reference===t.reference||x.evidenceId===t.evidenceId||x.applicationId===t.applicationId&&x.date>t.date)))throw new Error("Transaction conflicts with a confirmed entry.");
  const a=servicingScope(s,staff,p,t.applicationId);txEvidence(s,a,t.evidenceId);let lines:JournalLine[]=[];
  if(t.kind==="release"){approved(s,a);const plan=openPlan(s,a.id);if(!plan||plan.id!==t.planId||plan.releaseDate!==t.date||accountFor(s,a.id)||plan.revision!==revisionOf(a)||t.amountPesewas!==a.price!.netBeforeOldLoanPesewas)throw new Error("Release plan changed.");
  agreement(s,a,plan,t.agreementId!,t.signedEvidenceId!);const m=mapping(s,plan.mapping);
@@ -156,3 +156,4 @@ export function addFollowup(s:ControlState,staff:Staff,p:readonly string[],input
  const f:Followup={id:crypto.randomUUID(),applicationId:a.id,branchId:a.branchId,kind:input.kind,note,nextDate:date,promisePesewas:input.kind==="promise"?input.promisePesewas:undefined,createdBy:staff.id,createdAt:new Date().toISOString()};
  (data(s).followups??=[]).push(f);audit(s,staff,"loan.followup",f.id);return f;
 }
+

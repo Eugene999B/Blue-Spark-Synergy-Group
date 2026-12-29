@@ -1,13 +1,14 @@
 import {createHmac,randomBytes,randomInt,timingSafeEqual} from "node:crypto";
 import type {ControlState, Customer, Staff, Permission} from "./engine";
+import {requestCeiling,type RepeatLoanPolicy} from "./credit-history.ts";
 import {activePayment,accountMetrics} from "./loan-metrics.ts";
 export type PortalAccount={customerId:string;pinHash:string;failed:number;lockedUntil:number;createdAt:number;version:string};
 export type Challenge={id:string;phone:string;source:string;issuedAt:number;expiresAt:number;hash:string;attempts:number;status:"sending"|"sent"|"failed"|"verified"|"used";proofHash?:string;intent:"activate"|"reset"};
 export type PortalSession={customerId:string;hash:string;expiresAt:number;version:string};
 export type LoanRequest={id:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;createdAt:string;status:"new"|"reviewing"|"needs_info"|"declined"|"linked"|"withdrawn";assignedTo?:string;applicationId?:string;note?:string};
 export type SupportMessage={id:string;customerId:string;sender:"customer"|"staff";staffId?:string;text:string;at:string;readByCustomer:boolean;readByStaff:boolean};
-export type KycCase={customerId:string;requestedAt:string;status:"requested"|"reviewing"|"verified"|"returned";reference?:string;verifiedBy?:string;verifiedAt?:string;note?:string};
-export type PortalData={accounts:PortalAccount[];challenges:Challenge[];sessions:PortalSession[];requests:LoanRequest[];messages:SupportMessage[];kyc:KycCase[];allowNew:boolean;enabled:boolean;firstLoanLimitPesewas?:number;rateAttempts:{key:string;at:number}[];recentNonces:{id:string;at:number}[]};
+export type KycCase={customerId:string;requestedAt:string;status:"requested"|"reviewing"|"verified"|"returned";reference?:string;method?:"authorized_biometric";verifiedBy?:string;verifiedAt?:string;note?:string};
+export type PortalData={accounts:PortalAccount[];challenges:Challenge[];sessions:PortalSession[];requests:LoanRequest[];messages:SupportMessage[];kyc:KycCase[];allowNew:boolean;enabled:boolean;firstLoanLimitPesewas?:number;repeatLoanPolicy?:RepeatLoanPolicy;rateAttempts:{key:string;at:number}[];recentNonces:{id:string;at:number}[]};
 export function portal(state:ControlState):PortalData {
  return state.customerPortal??=( {accounts:[],challenges:[],sessions:[],requests:[],messages:[],kyc:[],allowNew:false,enabled:false,rateAttempts:[],recentNonces:[]} );
 }
@@ -76,29 +77,29 @@ export function record(state:ControlState,actorId:string,action:string,detail:st
 export function customerView(state:ControlState,customer:Customer){
  const data=portal(state);const own=state.applications.filter(a=>a.customerId===customer.id);
  const loanAccounts=(state.servicing?.accounts||[]).filter(a=>a.customerId===customer.id&&own.some(f=>f.id===a.applicationId)).map(a=>{const dues=a.dues.map(d=>({number:d.number,date:d.date,amount:d.paymentPesewas,paid:d.principalPaid+d.interestPaid,balance:d.paymentPesewas-d.principalPaid-d.interestPaid}));const transactions=(state.servicing?.transactions||[]).filter(t=>t.applicationId===a.applicationId&&t.status==="posted");return {id:a.id,applicationId:a.applicationId,releaseDate:a.releaseDate,received:a.receivedPesewas,total:a.totalRepaymentPesewas,balance:dues.reduce((n,d)=>n+d.balance,0),collateral:a.collateralHeldPesewas-a.collateralReturnedPesewas,dues,nextDue:dues.find(d=>d.balance>0),metrics:accountMetrics(a),payments:transactions.filter(t=>t.kind==="payment"||t.kind==="reversal"&&transactions.some(original=>original.id===t.reversesId&&original.kind==="payment")).map(t=>({id:t.id,date:t.date,amount:t.amountPesewas,kind:t.kind,reversed:!!t.reversedByTransactionId})),paymentCount:transactions.filter(activePayment).length,documents:(state.caseData?.issued||[]).filter(d=>d.customerId===customer.id&&d.applicationId===a.applicationId&&(d.kind==="statement"||d.kind==="receipt"&&transactions.some(t=>t.id===d.transactionId))).map(d=>({id:d.id,kind:d.kind,issuedAt:d.issuedAt,reversed:d.kind==="receipt"&&transactions.some(t=>t.id===d.transactionId&&!!t.reversedByTransactionId)}))};});
- const payments=loanAccounts.reduce((n,a)=>n+a.paymentCount,0);
+ const payments=loanAccounts.reduce((n,a)=>n+a.paymentCount,0),eligibility=requestCeiling(state,customer.id);
  const active=own.some(a=>["submitted","recommended","approved"].includes(a.status)&&!loanAccounts.some(ac=>ac.applicationId===a.id&&ac.balance===0))||data.requests.some(r=>r.customerId===customer.id&&["new","reviewing","needs_info"].includes(r.status));
- return {customer:{name:customer.name,branch:state.branches.find(b=>b.id===customer.branchId)?.name||"",phone:customer.phone,smsServiceConsent:!!customer.smsServiceConsentAt,kyc:data.kyc.find(k=>k.customerId===customer.id)?.status||"not_started"},
- firstLoanLimitPesewas:data.firstLoanLimitPesewas??null,products:state.businessPolicies.some(p=>p.status==="approved")?state.products.filter(p=>p.status==="approved"&&p.pricingVerified).map(p=>({id:p.id,name:p.name,minPrincipalPesewas:p.minPrincipalPesewas,maxPrincipalPesewas:p.maxPrincipalPesewas,minTermMonths:p.minTermMonths,maxTermMonths:p.maxTermMonths})):[],
+ return {customer:{name:customer.name,branch:state.branches.find(b=>b.id===customer.branchId)?.name||"",phone:customer.phone,smsServiceConsent:!!customer.smsServiceConsentAt,kyc:(data.kyc.find(k=>k.customerId===customer.id)?.status==="verified"&&!data.kyc.some(k=>k.customerId===customer.id&&k.method==="authorized_biometric"))?"reviewing":data.kyc.find(k=>k.customerId===customer.id)?.status||"not_started"},
+ firstLoanLimitPesewas:eligibility.ceilingPesewas,eligibility,products:state.businessPolicies.some(p=>p.status==="approved")?state.products.filter(p=>p.status==="approved"&&p.pricingVerified).map(p=>({id:p.id,name:p.name,minPrincipalPesewas:p.minPrincipalPesewas,maxPrincipalPesewas:p.maxPrincipalPesewas,minTermMonths:p.minTermMonths,maxTermMonths:p.maxTermMonths})):[],
  requests:data.requests.filter(r=>r.customerId===customer.id).map(({assignedTo,...r})=>r),
  applications:own.filter(a=>a.status!=="draft").map(a=>({id:a.id,status:a.status,principalPesewas:a.principalPesewas,repaymentPesewas:a.repaymentPesewas,receivedPesewas:a.price?.netBeforeOldLoanPesewas??null,createdAt:a.createdAt,product:state.products.find(p=>p.id===a.productId)?.name||"Loan",schedule:a.price?.schedule||[]})),
  messages:data.messages.filter(m=>m.customerId===customer.id).map(({staffId,...m})=>m),loanAccounts,activeRequest:active,score:{status:payments?"recorded_history":"insufficient_history",totalPaidPesewas:loanAccounts.reduce((n,a)=>n+a.total-a.balance,0),paidInstalments:loanAccounts.reduce((n,a)=>n+a.metrics.paidInstalments,0),overduePesewas:loanAccounts.reduce((n,a)=>n+a.metrics.overdue,0),message:payments?payments+" confirmed repayment"+(payments===1?"":"s")+" recorded. Credit eligibility is reviewed by staff.":"Repayment history will be available after verified payments are recorded."},financialPosting:process.env.REAL_CUSTOMER_DATA_ENABLED==="true"&&process.env.FINANCIAL_POSTING_ENABLED==="true"};
 }
 export function requestLoan(state:ControlState,c:Customer,input:Record<string,unknown>){
- const data=portal(state);if(!data.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.reference&&k.verifiedAt&&k.verifiedBy&&k.verifiedBy!==c.createdBy))throw new Error("Complete verified identity checks before applying.");
+ const data=portal(state);if(!data.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedAt&&k.verifiedBy&&k.verifiedBy!==c.createdBy))throw new Error("Complete verified identity checks before applying.");
  if(customerView(state,c).activeRequest)throw new Error("Resolve your current application before applying again.");
  const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified);
  const policy=state.businessPolicies.find(p=>p.status==="approved");
- const firstLimit=data.firstLoanLimitPesewas;if(!firstLimit)throw new Error("The institution has not set its initial loan request limit.");
+ const firstLimit=requestCeiling(state,c.id).ceilingPesewas;if(!firstLimit)throw new Error("The institution has not set its initial loan request limit.");
  const amount=Number(input.principalPesewas),term=Number(input.termMonths),purpose=String(input.purpose||"").trim();
  if(!product||!policy||!Number.isSafeInteger(amount)||amount<Math.max(product.minPrincipalPesewas,policy.minPrincipalPesewas)||amount>Math.min(product.maxPrincipalPesewas,policy.maxPrincipalPesewas,firstLimit)||!Number.isInteger(term)||term<Math.max(product.minTermMonths,policy.minTermMonths)||term>Math.min(product.maxTermMonths,policy.maxTermMonths)||purpose.length<3||purpose.length>140)throw new Error("Choose an eligible loan amount, term and purpose.");
  const r:LoanRequest={id:crypto.randomUUID(),customerId:c.id,productId:product.id,principalPesewas:amount,termMonths:term,purpose,createdAt:new Date().toISOString(),status:"new"};data.requests.push(r);record(state,c.id,"portal.loan_request",r.id);return r;
 }
 export function requestKyc(state:ControlState,c:Customer){
  const data=portal(state),current=data.kyc.find(k=>k.customerId===c.id);
- if(current&&current.status!=="returned")return;
+ if(current&&current.status!=="returned"&&!(current.status==="verified"&&current.method!=="authorized_biometric"))return;
  const k:KycCase={customerId:c.id,requestedAt:new Date().toISOString(),status:"requested"};
- if(current)Object.assign(current,k,{reference:undefined,note:undefined,verifiedBy:undefined,verifiedAt:undefined});else data.kyc.push(k);
+ if(current)Object.assign(current,k,{reference:undefined,method:undefined,note:undefined,verifiedBy:undefined,verifiedAt:undefined});else data.kyc.push(k);
  record(state,c.id,"portal.kyc_request","Identity verification requested");
 }
 export function addMessage(state:ControlState,c:Customer,sender:"customer"|"staff",text:string,staffId?:string){
@@ -113,5 +114,6 @@ export function scopedCustomer(state:ControlState,staff:Staff,p:Permission[],id:
 export function staffPortalView(state:ControlState,staff:Staff,p:Permission[]){
  const data=portal(state),visible=state.customers.filter(c=>{try{return !!scopedCustomer(state,staff,p,c.id);}catch{return false;}});
  const ids=new Set(visible.map(c=>c.id)),canSupport=p.includes("customers.support")||p.includes("customers.write"),canCredit=p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x));
- return {enabled:data.enabled,allowNew:data.allowNew,firstLoanLimitPesewas:data.firstLoanLimitPesewas??null,customers:visible.map(c=>({id:c.id,name:c.name,active:c.active,portalBlocked:!!c.portalBlocked,hasPin:data.accounts.some(a=>a.customerId===c.id),identityBound:!!c.portalBindingVerifiedAt})),requests:canCredit?data.requests.filter(r=>ids.has(r.customerId)):[],kyc:p.includes("customers.write")||canCredit?data.kyc.filter(k=>ids.has(k.customerId)).map(({reference,...k})=>k):[],messages:canSupport?data.messages.filter(m=>ids.has(m.customerId)):[]};
+ return {enabled:data.enabled,allowNew:data.allowNew,firstLoanLimitPesewas:data.firstLoanLimitPesewas??null,repeatLoanPolicy:data.repeatLoanPolicy??null,customers:visible.map(c=>({credit:canCredit?requestCeiling(state,c.id):undefined,id:c.id,name:c.name,active:c.active,portalBlocked:!!c.portalBlocked,hasPin:data.accounts.some(a=>a.customerId===c.id),identityBound:!!c.portalBindingVerifiedAt})),requests:canCredit?data.requests.filter(r=>ids.has(r.customerId)):[],kyc:p.includes("customers.write")||canCredit?data.kyc.filter(k=>ids.has(k.customerId)).map(({reference,...k})=>({...k,status:k.status==="verified"&&k.method!=="authorized_biometric"?"reviewing" as const:k.status})):[],messages:canSupport?data.messages.filter(m=>ids.has(m.customerId)):[]};
 }
+

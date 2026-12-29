@@ -65,8 +65,8 @@ export function parseEvidence(kind:unknown,mime:unknown,encoded:unknown){
  }return {bytes:b,kind:kind as EvidenceKind,mime:String(mime)};
 }
 export function completeness(s:ControlState,id:string){
- const data=cases(s),files=data.evidence.filter(f=>f.customerId===id&&!f.archivedAt&&!f.applicationId&&f.kind!=="reconciliation-proof"),p=data.profiles.find(p=>p.customerId===id),has=(kind:EvidenceKind)=>files.some(f=>f.kind===kind);
- const required=[{label:"Customer details and consent",ready:!!p},{label:"Passport-style portrait",ready:has("portrait")},{label:"Ghana Card front",ready:has("ghana-card-front")},{label:"Ghana Card back",ready:has("ghana-card-back")},{label:"Income evidence",ready:has("income-evidence")||has("bank-statement")}];
+ const data=cases(s),files=data.evidence.filter(f=>f.customerId===id&&!f.archivedAt&&!f.applicationId&&!["reconciliation-proof","ghana-card-front","ghana-card-back"].includes(f.kind)),p=data.profiles.find(p=>p.customerId===id),has=(kind:EvidenceKind)=>files.some(f=>f.kind===kind);
+ const required=[{label:"Customer details and consent",ready:!!p},{label:"Passport-style portrait",ready:has("portrait")},{label:"Income evidence",ready:has("income-evidence")||has("bank-statement")}];
  return {ready:required.every(r=>r.ready),required,files};
 }
 export function assertCaseReady(s:ControlState,id:string){if(!completeness(s,id).ready)throw new Error("Complete the customer KYC file and required documents before submitting.");if(!currentTerms(s))throw new Error("Publish reviewed agreement terms in Settings before submitting.");}
@@ -81,3 +81,4 @@ export function safeVerification(s:ControlState,token:string){
  const current=d.kind==="receipt"?confirmed:d.kind==="statement"?statementCurrent:a&&revisionOf(a)===d.revision&&(!d.planId||!!plan);
  return {id:d.id,kind:d.kind,issuedAt:d.issuedAt,sha256:d.sha256,termsVersion:d.termsVersion,status:receipt?.reversedByTransactionId?"Reversed transaction - check with Blue Spark":current?"Current record":"Earlier revision - check with Blue Spark"};
 }
+
