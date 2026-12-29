@@ -1,5 +1,6 @@
 import {NextRequest,NextResponse} from "next/server";
 import {STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "./lib/portal-origins";
+import {indexablePage,searchPaths,sitemapXml} from "./lib/search-policy";
 const origins={staff:STAFF_ORIGIN,customer:CUSTOMER_ORIGIN,company:COMPANY_ORIGIN};
 type Portal=keyof typeof origins;
 const services:Record<string,Portal>={"blue-spark-staff":"staff","blue-spark-customer":"customer","blue-spark-web":"company"};
@@ -20,7 +21,18 @@ export function middleware(req:NextRequest){
  const portal=services[service]||hosts[host];
  // Fixtures are available only in isolated local CI, never on a known service or domain.
  const fixture=!service&&!portal&&["127.0.0.1","localhost"].includes(host)&&process.env.BLUE_SPARK_FIXTURE_TESTS==="true";
- if(fixture)return NextResponse.next();
+ if(fixture)return locked(NextResponse.next());
+ const officialOrigin=portal?origins[portal]:undefined;
+ const officialHost=officialOrigin?new URL(officialOrigin).hostname:undefined;
+ const publicPaths=searchPaths(portal,host,officialHost);
+ // Crawlers must be able to see the noindex header on private pages; don't blanket-disallow them.
+ if(path==="/robots.txt"){
+  return new NextResponse("User-agent: *\nAllow: /\n"+(publicPaths.length?"Sitemap: "+officialOrigin+"/sitemap.xml\n":""),{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"}});
+ }
+ if(path==="/sitemap.xml"){
+  if(!officialOrigin||!publicPaths.length)return locked(new NextResponse("Not found",{status:404}));
+  return new NextResponse(sitemapXml(officialOrigin,publicPaths),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"no-store"}});
+ }
  const target:Portal=path.startsWith("/customer/")||path==="/customer"?"customer":path==="/"||path.startsWith("/company/")?"company":"staff";
  if(path==="/api/company-profile")return portal&&portal!=="staff"?locked(new NextResponse("Not found",{status:404})):locked(NextResponse.next());
  if(path==="/api/customer"||path==="/api/customer-bridge"){
@@ -46,7 +58,13 @@ export function middleware(req:NextRequest){
   if(req.method!=="GET"&&req.method!=="HEAD")return locked(new NextResponse("Open the correct portal before submitting.",{status:409}));
   return locked(NextResponse.redirect(new URL(destination,req.url),302));
  }
+ if(indexablePage(portal,host,officialHost,path,req.cookies.has("__Host-bs-customer"))&&(req.method==="GET"||req.method==="HEAD")){
+  const response=NextResponse.next();
+  response.headers.set("Cache-Control","no-store");
+  response.headers.set("X-Robots-Tag","index, follow");
+  return response;
+ }
  return locked(NextResponse.next());
 }
-export const config={matcher:["/((?!_next/|images/|logo-official.svg|favicon.ico|robots.txt).*)"]};
+export const config={matcher:["/((?!_next/|images/|logo-official.svg|favicon.ico).*)"]};
 

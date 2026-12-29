@@ -1,3 +1,5 @@
 import "../../home.css";
-export const metadata={title:"Blue Spark | Security and privacy guidance"};
+import {COMPANY_ORIGIN} from "../../../lib/portal-origins";
+import {publicMetadata} from "../../../lib/search-metadata";
+export const metadata=publicMetadata("Security and privacy guidance | Blue Spark Synergy Group","Learn how to use the official Blue Spark portals, protect your account credentials and report a security concern.",COMPANY_ORIGIN+"/company/security");
 export default function Page(){return <main className="public-document"><div className="public-container"><a href="/" className="document-back">← Blue Spark home</a><h1>Security & privacy guidance</h1><section><h2>Protect your account</h2><p>Keep your password, SMS invitation and reset link private. Blue Spark staff should never ask you to share your password.</p></section><section><h2>Use the official portals</h2><p>Always open Blue Spark from the company homepage. Do not submit account information on unfamiliar websites or links received from unverified senders.</p></section><section><h2>Personal information</h2><p>Contact your Blue Spark representative for questions about how your personal information is handled and how to report a security concern. This guidance is not a substitute for the institution's approved privacy notice.</p></section></div></main>;}

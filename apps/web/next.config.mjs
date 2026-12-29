@@ -2,6 +2,8 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Site-verification crawlers expect the verification meta tag in the initial HTML head.
+  htmlLimitedBots: /.*/,
   async headers() {
     return [{
       source: "/:path*",
@@ -10,8 +12,7 @@ const nextConfig = {
         {key:"Referrer-Policy",value:"strict-origin-when-cross-origin"},
         {key:"X-Frame-Options",value:"DENY"},
         {key:"Content-Security-Policy",value:"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"},
-        {key:"Permissions-Policy",value:"camera=(), microphone=(), geolocation=(), payment=()"},
-        {key:"X-Robots-Tag",value:"noindex, nofollow"}
+        {key:"Permissions-Policy",value:"camera=(), microphone=(), geolocation=(), payment=()"}
       ]
     }];
   }
