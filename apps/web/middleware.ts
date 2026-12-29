@@ -3,7 +3,13 @@ import {STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "./lib/portal-origins"
 const origins={staff:STAFF_ORIGIN,customer:CUSTOMER_ORIGIN,company:COMPANY_ORIGIN};
 type Portal=keyof typeof origins;
 const services:Record<string,Portal>={"blue-spark-staff":"staff","blue-spark-customer":"customer","blue-spark-web":"company"};
-const hosts=Object.fromEntries(Object.entries(origins).map(([k,v])=>[new URL(v).hostname,k])) as Record<string,Portal>;
+// Keep the original Railway domains available for previously issued links and documents.
+const hosts:Record<string,Portal>={
+ ...Object.fromEntries(Object.entries(origins).map(([k,v])=>[new URL(v).hostname,k])) as Record<string,Portal>,
+ "blue-spark-staff-production.up.railway.app":"staff",
+ "blue-spark-customer-production.up.railway.app":"customer",
+ "blue-spark-web-production.up.railway.app":"company",
+};
 function locked(response:NextResponse){response.headers.set("Cache-Control","no-store");response.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");return response;}
 const publicApi=new Set(["/api/quote","/api/schedule","/api/penalty","/api/servicing"]);
 const legacyStaff=["/staff/demo"];
