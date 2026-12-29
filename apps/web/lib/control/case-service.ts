@@ -21,14 +21,26 @@ export async function profileFor(s:ControlState,staff:Staff,p:Permission[],id:st
 }
 export async function attachEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,body:Record<string,unknown>,vault?:EvidenceVault){
  const c=evidenceScope(s,staff,p,id,true);const file=parseEvidence(body.kind,body.mime,body.data);const data=cases(s);
- if(data.evidence.filter(f=>f.customerId===id).length>=40)throw new Error("Customer evidence limit reached. Contact compliance for retention review.");
+ if(file.kind==="reconciliation-proof")throw new Error("Upload reconciliation proof from loan accounts.");
+ if(data.evidence.filter(f=>f.customerId===id&&!f.applicationId).length>=40)throw new Error("Customer evidence limit reached. Contact compliance for retention review.");
  // Changing identity evidence cannot silently replace evidence used for a verified account.
  if(["portrait","ghana-card-front","ghana-card-back"].includes(file.kind)&&c.portalBindingVerifiedAt)throw new Error("Identity evidence is locked after verification. Contact compliance.");
  const meta={id:crypto.randomUUID(),customerId:id,kind:file.kind,mime:file.mime,size:file.bytes.length,createdAt:new Date().toISOString(),createdBy:staff.id};
  await requireVault(vault).put(meta.id,file.bytes);data.evidence.push(meta);audit(s,staff,"customer.evidence_upload","Customer "+id+" / "+file.kind);return meta;
 }
+export async function attachServicingEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,body:Record<string,unknown>,vault?:EvidenceVault){
+ const a=servicingScope(s,staff,p,id),file=parseEvidence(body.kind,body.mime,body.data),data=cases(s);
+ if(a.status!=="approved"&&!accountFor(s,id))throw new Error("Approved loan required.");
+ if(file.kind==="reconciliation-proof"){if(!accountFor(s,id)||!p.includes("finance.reconcile")||!p.includes("finance.read"))throw new Error("Finance reconciliation permission required.");}
+ else if(file.kind==="transaction-proof"){if(!p.some(k=>["lending.disburse","lending.collect","lending.reverse"].includes(k)))throw new Error("Transaction permission required.");}
+ else if(file.kind==="signed-agreement"){if(!p.includes("lending.disburse"))throw new Error("Release permission required.");}
+ else throw new Error("This upload is limited to servicing evidence.");
+ if(data.evidence.filter(f=>f.applicationId===id).length>=600)throw new Error("Loan evidence storage limit reached. Contact the administrator.");
+ const meta={id:crypto.randomUUID(),customerId:a.customerId,applicationId:a.id,kind:file.kind,mime:file.mime,size:file.bytes.length,createdAt:new Date().toISOString(),createdBy:staff.id};
+ await requireVault(vault).put(meta.id,file.bytes);data.evidence.push(meta);audit(s,staff,"loan.evidence_upload",id+" / "+file.kind);return meta;
+}
 export async function readEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,vault?:EvidenceVault){
- const file=cases(s).evidence.find(f=>f.id===id&&!f.archivedAt);if(!file)throw new Error("File unavailable.");evidenceScope(s,staff,p,file.customerId);const bytes=await requireVault(vault).get(id);audit(s,staff,"customer.evidence_download","Customer "+file.customerId+" / "+file.kind);return {file,bytes};
+ const file=cases(s).evidence.find(f=>f.id===id&&!f.archivedAt);if(!file)throw new Error("File unavailable.");evidenceScope(s,staff,p,file.customerId);if(file.applicationId)servicingScope(s,staff,p,file.applicationId);if(file.kind==="reconciliation-proof"&&!p.includes("finance.read"))throw new Error("Finance access required.");const bytes=await requireVault(vault).get(id);audit(s,staff,"customer.evidence_download","Customer "+file.customerId+" / "+file.kind);return {file,bytes};
 }
 export function termsView(s:ControlState){return {title:defaultTermsTitle,text:defaultTerms,versions:cases(s).terms};}
 export function publishTerms(s:ControlState,staff:Staff,title:unknown,content:unknown,reviewed:unknown){

@@ -44,3 +44,32 @@ test("no release without independent review and gate; posted transactions balanc
  const token="b".repeat(48);data.issued.push({id:"receipt",token,applicationId:a.id,customerId:"c",kind:"receipt",issuedAt:"now",issuedBy:reviewer.id,revision:p.id,transactionId:p.id,sha256:"hash"});assert.equal(safeVerification(s,token)?.status,"Current record");
  assert.equal(JSON.stringify(safeVerification(s,token)).includes(s.customers[0].phone),false);
 });
+
+test("latest confirmed repayment reversal restores exact schedule, preserves receipt and balances ledger",()=>{
+ const {s,maker,reviewer,rp,mp,tx,data,a}=fixture(); const post=(t:ReturnType<typeof tx>)=>reviewTransaction(s,reviewer,rp,t.id,true,"",true);
+ post(tx("release",94000,"REV-REL")); const p=tx("payment",20000,"REV-PAY1");post(p);const end=tx("payment",100000,"REV-PAY2");post(end);
+ const ac=s.servicing!.accounts[0], token="c".repeat(48);data.issued.push({id:"receipt-reversal",token,applicationId:a.id,customerId:"c",kind:"receipt",issuedAt:"now",issuedBy:reviewer.id,revision:end.id,transactionId:end.id,sha256:"hash"});
+ data.evidence.push({id:"reverse-proof",customerId:"c",applicationId:a.id,kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});
+ const input={id:a.id,kind:"reversal" as const,amountPesewas:end.amountPesewas,date:today,method:"bank" as const,reference:"REV-CORRECT",evidenceId:"reverse-proof",reversesId:end.id,correctionReason:"External payment reversed",attested:true};
+ assert.throws(()=>createTransaction(s,maker,mp,input));
+ assert.throws(()=>createTransaction(s,maker,[...mp,"lending.reverse"],{...input,reversesId:p.id,amountPesewas:p.amountPesewas}));
+ const reversal=createTransaction(s,maker,[...mp,"lending.reverse"],input);
+ assert.throws(()=>reviewTransaction(s,maker,[...rp,...mp,"lending.reverse"],reversal.id,true,"",true));assert.throws(()=>reviewTransaction(s,reviewer,rp,reversal.id,true,"",false));post(reversal);
+ assert.equal(outstanding(ac),100000);assert.equal(end.reversedByTransactionId,reversal.id);assert.equal(end.status,"posted");assert.deepEqual(reversal.lines,end.lines!.map(l=>({accountId:l.accountId,debitPesewas:l.creditPesewas,creditPesewas:l.debitPesewas})));
+ assert.match(safeVerification(s,token)!.status,/Reversed/);assert.equal(reportFor(s,reviewer,rp)!.servicing!.repayments,20000);assert.equal(customerView(s,s.customers[0]).loanAccounts[0].paymentCount,1);
+});
+import {createReconciliation,reviewReconciliation,addFollowup} from "../lib/control/servicing.ts";
+import {accountMetrics,portfolioRisk,exactPesewas} from "../lib/control/loan-metrics.ts";
+test("reconciliation requires independent evidence and records exceptions without altering the ledger",()=>{
+ const {s,maker,reviewer,mp,rp,tx,data,a}=fixture();const t=tx("release",94000,"REC-REL");reviewTransaction(s,reviewer,rp,t.id,true,"",true);
+ const prepare={...maker,id:"accountant"},p=["finance.read","finance.reconcile"] as const;
+ data.evidence.push({id:"recon",customerId:"c",applicationId:a.id,kind:"reconciliation-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:prepare.id});
+ const input={transactionId:t.id,statementDate:today,statementReference:"BANK-REF",actualPesewas:93000,evidenceId:"recon",note:"Statement mismatch"};
+ assert.throws(()=>createReconciliation(s,maker,p,input));const r=createReconciliation(s,prepare,p,input);assert.throws(()=>reviewReconciliation(s,prepare,[...p,"finance.review"],r.id,true,""));const ledger=JSON.stringify(t.lines);reviewReconciliation(s,reviewer,rp,r.id,true,"");assert.equal(r.status,"exception");assert.equal(JSON.stringify(t.lines),ledger);assert.equal(reportFor(s,reviewer,rp)!.servicing!.reconciliation.exceptions,1);assert.equal(servicingView(s,maker,mp).files[0].reconciliations.length,0);assert.equal(servicingView(s,maker,mp).files[0].evidence.some(f=>f.id==="recon"),false);
+ const f=addFollowup(s,maker,mp,{id:a.id,kind:"promise",note:"Will pay next month",nextDate:today,promisePesewas:10000});assert.equal(f.promisePesewas,10000);assert.throws(()=>addFollowup(s,maker,mp,{id:a.id,kind:"promise",note:"Exceeds balance",nextDate:today,promisePesewas:999999}));
+});
+test("precise currency input, overdue balances and exclusive PAR buckets",()=>{
+ assert.equal(exactPesewas("12.34"),1234);assert.equal(exactPesewas("1.005"),0);assert.equal(exactPesewas("1e3"),0);
+ const {s,reviewer,rp,tx}=fixture();const t=tx("release",94000,"RISK-REL");reviewTransaction(s,reviewer,rp,t.id,true,"",true);const ac=s.servicing!.accounts[0];ac.dues[0].date="2025-01-01";ac.dues[1].date="2025-04-01";
+ const m=accountMetrics(ac,"2025-02-02");assert.equal(m.daysPastDue,32);assert.equal(m.overdue,60000);const r=portfolioRisk([ac],"2025-02-02");assert.equal(r.par30Percent,100);assert.equal(r.bands.reduce((n,b)=>n+b.count,0),1);assert.equal(r.bands.reduce((n,b)=>n+b.principal,0),100000);assert.equal(portfolioRisk([]).par30Percent,null);
+});

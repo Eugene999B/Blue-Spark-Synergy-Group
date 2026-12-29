@@ -1,8 +1,8 @@
 import {createCipheriv,createDecipheriv,createHmac,createHash,randomBytes} from "node:crypto";
 import type {Application,ControlState,Customer,Staff,Permission} from "./engine";
-export const evidenceKinds=["portrait","ghana-card-front","ghana-card-back","income-evidence","bank-statement","address-evidence","guarantor-consent","signed-agreement","transaction-proof","other"] as const;
+export const evidenceKinds=["portrait","ghana-card-front","ghana-card-back","income-evidence","bank-statement","address-evidence","guarantor-consent","signed-agreement","transaction-proof","reconciliation-proof","other"] as const;
 export type EvidenceKind=typeof evidenceKinds[number];
-export type EvidenceMeta={id:string;customerId:string;kind:EvidenceKind;mime:string;size:number;createdAt:string;createdBy:string;archivedAt?:string};
+export type EvidenceMeta={id:string;customerId:string;kind:EvidenceKind;mime:string;size:number;createdAt:string;createdBy:string;applicationId?:string;archivedAt?:string};
 export type Profile={dateOfBirth:string;ghanaCard:string;address:string;digitalAddress:string;employment:string;employer:string;occupation:string;monthlyIncomePesewas:number;monthlyDebtPesewas:number;monthlyExpensesPesewas:number;nextOfKinName:string;nextOfKinPhone:string;consent:boolean};
 export type ProfileMeta={customerId:string;vaultId:string;identityHash:string;updatedAt:string;updatedBy:string;version:number};
 export type TermsVersion={version:number;title:string;text:string;publishedAt:string;publishedBy:string};
@@ -65,7 +65,7 @@ export function parseEvidence(kind:unknown,mime:unknown,encoded:unknown){
  }return {bytes:b,kind:kind as EvidenceKind,mime:String(mime)};
 }
 export function completeness(s:ControlState,id:string){
- const data=cases(s),files=data.evidence.filter(f=>f.customerId===id&&!f.archivedAt),p=data.profiles.find(p=>p.customerId===id),has=(kind:EvidenceKind)=>files.some(f=>f.kind===kind);
+ const data=cases(s),files=data.evidence.filter(f=>f.customerId===id&&!f.archivedAt&&!f.applicationId&&f.kind!=="reconciliation-proof"),p=data.profiles.find(p=>p.customerId===id),has=(kind:EvidenceKind)=>files.some(f=>f.kind===kind);
  const required=[{label:"Customer details and consent",ready:!!p},{label:"Passport-style portrait",ready:has("portrait")},{label:"Ghana Card front",ready:has("ghana-card-front")},{label:"Ghana Card back",ready:has("ghana-card-back")},{label:"Income evidence",ready:has("income-evidence")||has("bank-statement")}];
  return {ready:required.every(r=>r.ready),required,files};
 }
@@ -73,10 +73,11 @@ export function assertCaseReady(s:ControlState,id:string){if(!completeness(s,id)
 export const revisionOf=(a:Application)=>createHash("sha256").update(JSON.stringify({customerId:a.customerId,productId:a.productId,principal:a.principalPesewas,term:a.termMonths,status:a.status,updatedAt:a.updatedAt||null,price:a.price||null,policy:a.policy||null,termsVersion:a.termsVersion||null})).digest("hex");
 export function safeVerification(s:ControlState,token:string){
  if(!/^[a-f0-9]{48}$/.test(token))return null;const d=cases(s).issued.find(d=>d.token===token);if(!d)return null;const a=s.applications.find(a=>a.id===d.applicationId);
- const confirmed=d.kind==="receipt"&&s.servicing?.transactions.some(t=>t.id===d.transactionId&&t.status==="posted"&&t.applicationId===d.applicationId);
+ const receipt=d.kind==="receipt"?s.servicing?.transactions.find(t=>t.id===d.transactionId&&t.status==="posted"&&t.applicationId===d.applicationId):undefined;
+ const confirmed=!!receipt;
  const plan=d.planId?s.servicing?.plans.find(p=>p.id===d.planId&&p.status!=="cancelled"):undefined;
  const account=s.servicing?.accounts.find(ac=>ac.applicationId===d.applicationId);
  const statementCurrent=d.kind==="statement"&&account&&createHash("sha256").update(JSON.stringify({account,transactions:s.servicing!.transactions.filter(t=>t.applicationId===d.applicationId&&t.status==="posted").map(t=>t.id)})).digest("hex")===d.revision;
  const current=d.kind==="receipt"?confirmed:d.kind==="statement"?statementCurrent:a&&revisionOf(a)===d.revision&&(!d.planId||!!plan);
- return {id:d.id,kind:d.kind,issuedAt:d.issuedAt,sha256:d.sha256,termsVersion:d.termsVersion,status:current?"Current record":"Earlier revision - check with Blue Spark"};
+ return {id:d.id,kind:d.kind,issuedAt:d.issuedAt,sha256:d.sha256,termsVersion:d.termsVersion,status:receipt?.reversedByTransactionId?"Reversed transaction - check with Blue Spark":current?"Current record":"Earlier revision - check with Blue Spark"};
 }

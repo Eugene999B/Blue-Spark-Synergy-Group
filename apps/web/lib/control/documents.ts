@@ -69,9 +69,11 @@ export async function transactionReceipt(state:ControlState,t:Transaction,issued
  if(t.status!=="posted"||!t.reviewedAt||!t.reviewedBy||!t.lines?.length)throw new Error("Only confirmed, balanced transactions have receipts.");
  const a=accountFor(state,t.applicationId);if(!a)throw new Error("Loan account unavailable.");
  const c=state.customers.find(c=>c.id===a.customerId);
- const title=t.kind==="payment"?"Payment receipt":t.kind==="release"?"Disbursement acknowledgement":"Collateral refund receipt";
+ const title=t.kind==="payment"?"Payment receipt":t.kind==="release"?"Disbursement acknowledgement":t.kind==="reversal"?"Transaction reversal voucher":"Collateral refund receipt";
  const l=await layout(state,title,issued.id,"Confirmed external transaction | "+t.date,STAFF_ORIGIN+"/verify/"+issued.token);
  l.section("TRANSACTION DETAILS");l.pair("Customer",c?.name||"Customer");l.pair("Branch",state.branches.find(b=>b.id===a.branchId)?.name||"Branch");l.pair("Loan reference",a.id);l.pair("Transaction reference",t.id);l.pair("External reference",t.reference);l.pair("Method",t.method.toUpperCase());l.pair("Date",t.date);l.pair("Confirmed amount",cash(t.amountPesewas));
+ if(t.kind==="reversal"){l.pair("Original transaction",t.reversesId||"");l.pair("Correction reason",t.correctionReason||"");}
+ if(t.reversedByTransactionId)l.line("This transaction was subsequently reversed. See correction "+t.reversedByTransactionId+".",true);
  if(t.kind==="payment"){l.pair("Principal allocated",cash(t.principalPesewas));l.pair("Interest allocated",cash(t.interestPesewas));}
  if(t.kind==="release"){l.pair("Contract principal",cash(a.principalPesewas));l.pair("Collateral held",cash(a.collateralHeldPesewas));}
  l.pair("Contract balance after transaction",cash(t.balanceAfterPesewas));l.section("AUTHORIZATION");l.pair("Recorded by",state.staff.find(s=>s.id===t.createdBy)?.name||"Staff");l.pair("Confirmed by",state.staff.find(s=>s.id===t.reviewedBy)?.name||"Staff");l.pair("Confirmed on",t.reviewedAt.slice(0,10));l.line("This document records a verified external transaction entered and confirmed by separate staff. Scan the QR code and compare the original PDF fingerprint.",true);
@@ -81,6 +83,6 @@ export async function accountStatement(state:ControlState,applicationId:string,i
  const a=accountFor(state,applicationId);if(!a)throw new Error("Loan account unavailable.");
  const c=state.customers.find(c=>c.id===a.customerId),l=await layout(state,"Loan account statement",issued.id,"Statement as at "+issued.issuedAt.slice(0,10),STAFF_ORIGIN+"/verify/"+issued.token);
  l.section("ACCOUNT SUMMARY");l.pair("Customer",c?.name||"Customer");l.pair("Loan reference",a.id);l.pair("Release date",a.releaseDate);l.pair("Net proceeds",cash(a.receivedPesewas));l.pair("Contract repayment",cash(a.totalRepaymentPesewas));l.pair("Repayments received",cash(a.totalRepaymentPesewas-outstanding(a)));l.pair("Remaining balance",cash(outstanding(a)));l.pair("Collateral remaining",cash(a.collateralHeldPesewas-a.collateralReturnedPesewas));
- l.section("PAYMENT HISTORY");for(const t of state.servicing?.transactions.filter(t=>t.applicationId===applicationId&&t.status==="posted")||[]){l.line(t.date+" | "+t.kind.replace(/_/g," ")+" | "+cash(t.amountPesewas)+" | "+t.reference);l.line("Balance after: "+cash(t.balanceAfterPesewas));}
+ l.section("PAYMENT HISTORY");for(const t of state.servicing?.transactions.filter(t=>t.applicationId===applicationId&&t.status==="posted")||[]){l.line(t.date+" | "+t.kind.replace(/_/g," ")+(t.reversedByTransactionId?" (reversed)":"")+" | "+cash(t.amountPesewas)+" | "+t.reference);l.line("Balance after: "+cash(t.balanceAfterPesewas)+(t.reversesId?" | Reverses "+t.reversesId:""));}
  l.section("INSTALMENTS");for(const r of a.dues)l.pair(r.date+" | #"+r.number,cash(r.paymentPesewas)+" due / "+cash(r.principalPaid+r.interestPaid)+" paid / "+cash(r.paymentPesewas-r.principalPaid-r.interestPaid)+" remaining");l.line("Only independently confirmed transactions are included. Pending items are excluded.");return l.finish();
 }

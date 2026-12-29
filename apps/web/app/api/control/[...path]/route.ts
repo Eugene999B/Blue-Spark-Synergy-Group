@@ -1,10 +1,10 @@
-import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,type Mapping} from "../../../../lib/control/servicing";
+import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
 import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from "../../../../lib/control/customer-portal";
 import {changeStaffAssignment} from "../../../../lib/control/engine";
 import {journalView,createJournal,decideJournal,type JournalLine} from "../../../../lib/control/journal";
 import {reportFor,smsRows,csv,exportRows,canExport} from "../../../../lib/control/reporting";
 import {cases,assertCaseReady,currentTerms,evidenceScope,loanScope,completeness} from "../../../../lib/control/case-files";
-import {saveProfile,profileFor,attachEvidence,readEvidence,termsView,publishTerms,loadProfile,issueDocument,kycPdf,issueFinancialDocument} from "../../../../lib/control/case-service";
+import {saveProfile,profileFor,attachEvidence,attachServicingEvidence,readEvidence,termsView,publishTerms,loadProfile,issueDocument,kycPdf,issueFinancialDocument} from "../../../../lib/control/case-service";
 import {configureSms,addLedgerAccount,recordExport} from "../../../../lib/control/engine";
 import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -12,7 +12,7 @@ import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffIn
 import {smsCentreView,createSmsCampaign,reserveSmsBatch,finishSmsBatch,actionSmsCampaign,saveSmsTemplate,deleteSmsTemplate} from "../../../../lib/control/sms-centre";
 import { staffSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
-import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
+import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, existingCommitment, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
 import { isIP } from "node:net";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
@@ -102,7 +102,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   const { path } = await context.params;
   const name = path.join("/");
   try {
-    const body = await readBody(request,name==="customers/evidence/upload"?2_810_000:40_000);
+    const body = await readBody(request,["customers/evidence/upload","servicing/evidence/upload"].includes(name)?2_810_000:40_000);
     if(name==="admin-recovery"){
       limit("admin-recovery-source:"+clientSource(request));
       // No SMS or identity provider is used; the secret is independently generated with 256 bits of entropy.
@@ -262,7 +262,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
           if(app.monthlyIncomePesewas>profile.monthlyIncomePesewas||Number(app.externalDebtPesewas)<profile.monthlyDebtPesewas)throw new Error("Reconcile loan income and debt with the customer profile.");
           submitApplication(state,staff.id,app.id,contract);
           const saved=state.applications.find(a=>a.id===app.id)!;
-          const existing=state.applications.filter(a=>a.customerId===saved.customerId&&a.id!==saved.id&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&ac.dues.every(d=>d.principalPaid+d.interestPaid===d.paymentPesewas))&&["submitted","recommended","approved"].includes(a.status)).reduce((n,a)=>n+(a.price?.monthlyCommitmentPesewas||0),0);
+          const existing=existingCommitment(state,saved.customerId,saved.id);
           if(saved.monthlyIncomePesewas-profile.monthlyExpensesPesewas-(saved.externalDebtPesewas||0)-existing<(saved.price?.monthlyCommitmentPesewas||0))throw new Error("Declared living expenses and existing commitments leave insufficient repayment capacity.");
           saved.termsVersion=currentTerms(state)!.version;
           return json({ok:true});
@@ -290,7 +290,11 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(name==="servicing/mapping"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");saveMapping(state,staff,perms,body.mapping as Mapping);return json({ok:true});}
       if(name.startsWith("servicing/")){
        if(!["servicing/document","servicing/evidence"].includes(name)&&process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer operations are not enabled.");
-       if(name==="servicing/evidence"){const a=servicingScope(state,staff,perms,String(body.id||""));if(!perms.some(p=>["lending.disburse","lending.collect","finance.read"].includes(p)))throw new Error("Permission required.");const f=cases(state).evidence.find(f=>f.id===body.evidenceId&&f.customerId===a.customerId&&!f.archivedAt&&["transaction-proof","signed-agreement"].includes(f.kind));if(!f||!vault)throw new Error("Evidence unavailable.");record(state,staff.id,"loan.evidence_download",f.id);return pdf(await vault.get(f.id),f.kind+(f.mime==="application/pdf"?".pdf":f.mime==="image/png"?".png":".jpg"),f.mime);}
+       if(name==="servicing/evidence"){const a=servicingScope(state,staff,perms,String(body.id||""));if(!perms.some(p=>["lending.disburse","lending.collect","finance.read","lending.reverse"].includes(p)))throw new Error("Permission required.");const f=cases(state).evidence.find(f=>f.id===body.evidenceId&&f.customerId===a.customerId&&(!f.applicationId||f.applicationId===a.id)&&!f.archivedAt&&["transaction-proof","signed-agreement","reconciliation-proof"].includes(f.kind)&& (f.kind!=="reconciliation-proof"||perms.includes("finance.read")));if(!f||!vault)throw new Error("Evidence unavailable.");record(state,staff.id,"loan.evidence_download",f.id);return pdf(await vault.get(f.id),f.kind+(f.mime==="application/pdf"?".pdf":f.mime==="image/png"?".png":".jpg"),f.mime);}
+       if(name==="servicing/evidence/upload"){return json({ok:true,file:await attachServicingEvidence(state,staff,perms,String(body.id||""),body,vault)});}
+       if(name==="servicing/reconciliation"){const r=createReconciliation(state,staff,perms,body as unknown as Parameters<typeof createReconciliation>[3]);return json({ok:true,id:r.id});}
+       if(name==="servicing/reconciliation/review"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");reviewReconciliation(state,staff,perms,String(body.id||""),body.confirm===true,String(body.reason||""));return json({ok:true});}
+       if(name==="servicing/followup"){const f=addFollowup(state,staff,perms,body as unknown as Parameters<typeof addFollowup>[3]);return json({ok:true,id:f.id});}
        if(name==="servicing/plan"){const plan=createPlan(state,staff,perms,String(body.id||""),String(body.date||""));return json({ok:true,id:plan.id});}
        if(name==="servicing/plan/cancel"){cancelPlan(state,staff,perms,String(body.id||""),String(body.reason||""));return json({ok:true});}
        if(name==="servicing/transaction"){if(!postingAllowed())throw new Error("Financial posting has not been commissioned. Prepare the dated agreement only.");const tx=createTransaction(state,staff,perms,body as unknown as Parameters<typeof createTransaction>[3]);return json({ok:true,id:tx.id});}
