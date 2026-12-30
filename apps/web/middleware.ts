@@ -2,6 +2,7 @@ import {NextRequest,NextResponse} from "next/server";
 import {homepageUnavailable,homepageMaintenanceHeaders,homepageMaintenanceHtml} from "./lib/public-maintenance";
 import {STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "./lib/portal-origins";
 import {COMPANY_SEARCH_IMAGES,indexablePage,searchPaths,sitemapXml} from "./lib/search-policy";
+import {staffPageBlocked} from "./lib/portal-routing";
 const origins={staff:STAFF_ORIGIN,customer:CUSTOMER_ORIGIN,company:COMPANY_ORIGIN};
 type Portal=keyof typeof origins;
 const services:Record<string,Portal>={"blue-spark-staff":"staff","blue-spark-customer":"customer","blue-spark-web":"company"};
@@ -57,6 +58,9 @@ export function middleware(req:NextRequest){
  }
  if(publicApi.has(path))return locked(new NextResponse("Not found",{status:404}));
  if(path.startsWith("/api/")&&path!=="/api/staff/registration")return locked(new NextResponse("Not found",{status:404}));
+ // Staff-only pages must not act as staff login shortcuts on the company or customer domains.
+ // Issued document-verification URLs remain shareable; API routing above is unchanged.
+ if(staffPageBlocked(portal,target,path))return locked(new NextResponse("Not found",{status:404}));
  const local= !portal;
  let destination:string|undefined;
  if(path==="/"&&portal&&portal!=="company")destination=origins[portal]+(portal==="staff"?"/staff/login":"/customer/login");

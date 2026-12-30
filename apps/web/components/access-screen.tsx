@@ -1,4 +1,4 @@
-import {STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "../lib/portal-origins";
+import {CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "../lib/portal-origins";
 import {ArrowRight,ArrowLeft,LockKeyhole,ShieldCheck,LifeBuoy} from "lucide-react";
 import "../app/settings/settings.css";
 export default function AccessScreen({audience,error}:{audience:"staff"|"customer";error?:boolean}){
@@ -13,7 +13,7 @@ export default function AccessScreen({audience,error}:{audience:"staff"|"custome
   </form>
   <div className="simple-auth-recovery"><a href={"/"+audience+"/auth/activation"}>First-time sign in</a><a href={"/"+audience+"/auth/recovery"}>Forgot password?</a></div>
   <div className="auth-support"><LifeBuoy size={18}/><a href={COMPANY_ORIGIN+"/company/help"}>Need help signing in?</a></div>
-  <footer><a href={staff?CUSTOMER_ORIGIN:STAFF_ORIGIN}>{staff?"Customer sign in":"Staff sign in"}</a><span>·</span><a href={COMPANY_ORIGIN}>Home</a></footer>
+  <footer>{staff&&<><a href={CUSTOMER_ORIGIN}>Customer sign in</a><span>·</span></>}<a href={COMPANY_ORIGIN}>Home</a></footer>
  </div></section></main>;
 }
 

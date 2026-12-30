@@ -1,6 +1,6 @@
 import ThemeToggle from "../components/theme-toggle";
 import Image from "next/image";
-import { STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN } from "../lib/portal-origins";
+import { CUSTOMER_ORIGIN,COMPANY_ORIGIN } from "../lib/portal-origins";
 import { companyProfile } from "../lib/company-profile";
 import { ArrowRight,ArrowUpRight,Phone,Mail,MapPin,FileText,LifeBuoy,UserRound,ShieldCheck,Wallet,ClipboardCheck,MessageCircle,Clock,Smartphone,ChevronDown } from "lucide-react";
 import "./landing.css";
@@ -41,7 +41,7 @@ export default async function Home(){
   <header className="bl-header"><div className="bl-wrap bl-nav">
    <Brand/>
    <nav aria-label="Main navigation"><a href="#services">Loan services</a><a href="#how-it-works">How it works</a><a href="/company/help">Support</a></nav>
-   <div className="bl-header-actions"><ThemeToggle/><a className="bl-staff-link" href={STAFF_ORIGIN}>Staff sign in</a><a className="bl-btn bl-btn-blue bl-btn-small" href={customerLogin}><UserRound size={16}/><span>Sign in</span><ArrowUpRight size={16}/></a></div>
+   <div className="bl-header-actions"><ThemeToggle/><a className="bl-btn bl-btn-blue bl-btn-small" href={customerLogin} aria-label="Customer sign in"><UserRound size={16}/><span>Sign in</span><ArrowUpRight size={16}/></a></div>
   </div></header>
   <section id="main-content" className="bl-hero-band"><div className="bl-wrap">
    <div className="bl-hero">
@@ -86,6 +86,6 @@ export default async function Home(){
   <section id="contact" className="bl-contact"><div className="bl-wrap bl-contact-grid"><div><span className="bl-contact-icon"><MessageCircle size={30}/></span><h2>Let’s move<br/>forward together.</h2><p>Questions about loans or your account? Send our team a message.</p><a href="/company/help#message" className="bl-btn bl-btn-gold">Contact &amp; support <ArrowRight size={19}/></a></div>
    <div className="bl-contact-details"><h3>Contact Blue Spark</h3>{contact&&(contact.phone||contact.email||contact.address||contact.city||contact.supportPhone||contact.supportEmail||contact.whatsapp||contact.supportHours)?<div className="bl-contact-list">{contact.phone&&<a href={"tel:"+contact.phone}><Phone size={20}/>{contact.phone}</a>}{contact.email&&<a href={"mailto:"+contact.email}><Mail size={20}/>{contact.email}</a>}{contact.supportPhone&&contact.supportPhone!==contact.phone&&<a href={"tel:"+contact.supportPhone}><Phone size={20}/>Support: {contact.supportPhone}</a>}{contact.supportEmail&&contact.supportEmail!==contact.email&&<a href={"mailto:"+contact.supportEmail}><Mail size={20}/>{contact.supportEmail}</a>}{contact.whatsapp&&<a href={"https://wa.me/"+contact.whatsapp.replace(/\D/g,"")} target="_blank" rel="noreferrer"><MessageCircle size={20}/>WhatsApp {contact.whatsapp}</a>}{(contact.address||contact.city)&&<p><MapPin size={20}/>{[contact.address,contact.city].filter(Boolean).join(", ")}</p>}{contact.supportHours&&<p><Clock size={20}/>{contact.supportHours}</p>}</div>:<p>Contact your assigned representative or send us a message through our support page.</p>}<a className="bl-contact-message" href="/company/help#message">Send a message <ArrowRight size={17}/></a></div>
   </div></section>
-  <footer className="bl-footer"><div className="bl-wrap"><div className="bl-footer-grid"><div><Brand/><p>Microcredit, customer accounts<br/> and support in Ghana.</p></div><div><h3>Loan services</h3><a href={loanHelp}>Loan enquiries</a><a href={customerLogin+"?journey=new"}>New customer</a><a href="/company/help?topic=repayment">Repayments &amp; statements</a></div><div><h3>Customer care</h3><a href={customerLogin}>Customer portal</a><a href="/company/help?topic=access">Account support</a><a href="/company/help">Contact our team</a></div><div><h3>Blue Spark</h3><a href="/company/security">Security &amp; privacy</a><a href={STAFF_ORIGIN}>Staff sign in</a></div></div><div className="bl-footer-bottom"><span>© {new Date().getFullYear()} {profile.name}</span><a href="/company/security"><ShieldCheck size={16}/> Protect your PIN and verification codes.</a></div></div></footer>
+  <footer className="bl-footer"><div className="bl-wrap"><div className="bl-footer-grid"><div><Brand/><p>Microcredit, customer accounts<br/> and support in Ghana.</p></div><div><h3>Loan services</h3><a href={loanHelp}>Loan enquiries</a><a href={customerLogin+"?journey=new"}>New customer</a><a href="/company/help?topic=repayment">Repayments &amp; statements</a></div><div><h3>Customer care</h3><a href={customerLogin}>Customer portal</a><a href="/company/help?topic=access">Account support</a><a href="/company/help">Contact our team</a></div><div><h3>Blue Spark</h3><a href="/company/security">Security &amp; privacy</a></div></div><div className="bl-footer-bottom"><span>© {new Date().getFullYear()} {profile.name}</span><a href="/company/security"><ShieldCheck size={16}/> Protect your PIN and verification codes.</a></div></div></footer>
  </main>;
 }

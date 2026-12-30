@@ -1,6 +1,7 @@
 import test from "node:test";
 import {homepageUnavailable,homepageMaintenanceHeaders,homepageMaintenanceHtml} from "../lib/public-maintenance.ts";
 import assert from "node:assert/strict";
+import {staffPageBlocked} from "../lib/portal-routing.ts";
 import {COMPANY_SEARCH_IMAGES,indexablePage,searchPaths,sitemapXml} from "../lib/search-policy.ts";
 const company="bluesparksynergygroup.com",customer="customer.bluesparksynergygroup.com",staff="staff.bluesparksynergygroup.com";
 test("only official public pages are search indexable",()=>{
@@ -41,4 +42,15 @@ test("temporary homepage maintenance is reversible and isolated from all other r
  assert.equal(homepageMaintenanceHeaders["Cache-Control"],"no-store");
  assert.equal(homepageMaintenanceHeaders["Retry-After"],"3600");
  assert.ok(homepageMaintenanceHtml.includes("Website temporarily unavailable"));
+});
+
+test("public and customer portals do not expose staff workspace redirects",()=>{
+ for(const host of ["company","customer"] as const){
+  for(const path of ["/settings","/staff/login","/staff/recovery","/staff/invitation","/operations","/workspace/customers","/exports"])assert.equal(staffPageBlocked(host,"staff",path),true,path);
+  assert.equal(staffPageBlocked(host,"staff","/verify/document-token"),false);
+  assert.equal(staffPageBlocked(host,"customer","/customer/login"),false);
+  assert.equal(staffPageBlocked(host,"company","/company/help"),false);
+ }
+ assert.equal(staffPageBlocked("staff","staff","/settings"),false);
+ assert.equal(staffPageBlocked(undefined,"staff","/settings"),false);
 });
