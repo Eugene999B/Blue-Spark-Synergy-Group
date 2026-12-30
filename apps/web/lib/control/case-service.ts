@@ -15,9 +15,9 @@ export async function saveProfile(s:ControlState,staff:Staff,p:Permission[],id:s
  c.privacyConsentAt=meta.updatedAt;audit(s,staff,"customer.profile","Customer "+id+" details version "+meta.version);return meta.version;
 }
 export async function profileFor(s:ControlState,staff:Staff,p:Permission[],id:string,vault?:EvidenceVault){
- evidenceScope(s,staff,p,id);const meta=cases(s).profiles.find(x=>x.customerId===id);
+ const customer=evidenceScope(s,staff,p,id);const meta=cases(s).profiles.find(x=>x.customerId===id);
  const profile=meta?JSON.parse((await requireVault(vault).get(meta.vaultId)).toString()) as Profile:null;
- return {profile,version:meta?.version||0,...completeness(s,id)};
+ return {profile,version:meta?.version||0,...completeness(s,id),portalPhoneConfirmed:!!(customer.portalPhoneConfirmedAt||customer.portalBindingVerifiedAt),phoneFull:p.includes("customers.write")?customer.phone:undefined};
 }
 export async function attachEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,body:Record<string,unknown>,vault?:EvidenceVault){
  const c=evidenceScope(s,staff,p,id,true);const file=parseEvidence(body.kind,body.mime,body.data);const data=cases(s);

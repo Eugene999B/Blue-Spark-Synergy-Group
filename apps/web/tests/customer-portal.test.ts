@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {randomBytes} from "node:crypto";
 import {emptyState,addFirstAdministrator,createStaff,createCustomer,changeStaffAssignment,blankProduct} from "../lib/control/engine.ts";
-import {portal,reserveOtp,finishOtp,verifyOtp,findProof,accountSetup,newSession,authenticate,customerView,requestLoan,requestKyc,addMessage,staffPortalView,validPin,limitPortal} from "../lib/control/customer-portal.ts";
+import {portal,reserveOtp,finishOtp,verifyOtp,findProof,accountSetup,newSession,authenticate,customerView,requestLoan,requestKyc,addMessage,staffPortalView,validPin,limitPortal,confirmRegisteredPhone,maySelfApply,pinSecret} from "../lib/control/customer-portal.ts";
 import {bridgeSignature,validBridge} from "../lib/control/customer-bridge.ts";
 const key=randomBytes(32),now=Date.now();
 function fixture(){const state=emptyState();state.branches.push({id:"a",code:"AA",name:"Branch A",active:true},{id:"b",code:"BB",name:"Branch B",active:true});const admin=addFirstAdministrator(state,{name:"Test Admin",phone:"0244000001",password:"Strong-Example-123"},"hash");const officer=createStaff(state,admin.id,{name:"Test Officer",phone:"0244000002",roleId:"credit",branchId:"a",password:"Strong-Example-123"},"officer-hash");const other=createStaff(state,admin.id,{name:"Test Support",phone:"0244000003",roleId:"support",branchId:"b",password:"Strong-Example-123"},"support-hash");return {state,admin,officer,other};}
@@ -31,10 +31,10 @@ test("verified phone enrollment creates one account; sessions cannot access othe
  const reset=reserveOtp(p,own.phone,"source","reset","432198",key,now+61000)!;finishOtp(p,reset.id,true,now+61000);verifyOtp(p,reset.id,"432198",key,now+61000);accountSetup(state,reset,"newHash",{name:"",branchId:"",consent:false},now+61000);assert.equal(authenticate(state,session,key,now+61000),undefined);
  const next=newSession(p,account,key,now+61000);own.portalBlocked=true;assert.equal(authenticate(state,next,key,now+61000),undefined);
 });
-test("requests require verified evidence and real policy bounds; branch-scoped support and staff changes",()=>{
+test("first online request uses policy bounds; staff-managed residents cannot self-apply; branch-scoped support",()=>{
  const {state,admin,officer,other}=fixture(),p=portal(state);const c=createCustomer(state,officer.id,{name:"Test Customer",phone:"0244000091",branchId:"a"});requestKyc(state,c);
- assert.throws(()=>requestLoan(state,c,{productId:"x"}),/verified identity/);
- Object.assign(p.kyc[0],{status:"verified",reference:"AUTHORIZED-FIXTURE",verifiedAt:new Date(now).toISOString(),verifiedBy:admin.id});assert.throws(()=>requestLoan(state,c,{productId:"x"}),/verified identity/);p.kyc[0].method="authorized_biometric";p.firstLoanLimitPesewas=80000;state.products.push({...blankProduct("TEST"),id:"x",name:"Test",status:"approved",pricingVerified:true,minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6});
+ assert.throws(()=>requestLoan(state,c,{productId:"x"}),/loan officer/);
+ p.allowNew=true;c.createdBy="self-service";p.firstLoanLimitPesewas=80000;state.products.push({...blankProduct("TEST"),id:"x",name:"Test",status:"approved",pricingVerified:true,minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6});
  state.businessPolicies.push({id:"pol",version:1,status:"approved",proposedBy:admin.id,createdAt:new Date().toISOString(),minPrincipalPesewas:10000,maxPrincipalPesewas:100000,minTermMonths:1,maxTermMonths:6} as any);
  assert.throws(()=>requestLoan(state,c,{productId:"x",principalPesewas:100001,termMonths:2,purpose:"Stock"}),/eligible/);
  const r=requestLoan(state,c,{productId:"x",principalPesewas:50000,termMonths:2,purpose:"Stock"});assert.equal(r.status,"new");assert.throws(()=>requestLoan(state,c,{productId:"x",principalPesewas:50000,termMonths:2,purpose:"Stock"}),/current application/);
@@ -45,7 +45,23 @@ test("requests require verified evidence and real policy bounds; branch-scoped s
  changeStaffAssignment(state,admin.id,other.id,"super",null);assert.equal(other.roleId,"super");assert.ok(other.sessionVersion);
 });
 test("signed bridge rejects mutations and stale requests; simple PINs rejected",()=>{
- const at=String(now),nonce="a".repeat(48),body='{"action":"state"}',sig=bridgeSignature(key,at,nonce,body);assert.ok(validBridge(key,at,nonce,body,sig,now));assert.ok(!validBridge(key,at,nonce,body+" ",sig,now));assert.ok(!validBridge(key,at,nonce,body,sig,now+31000));assert.ok(!validPin("123456"));assert.ok(!validPin("111111"));assert.ok(validPin("385192"));
+ const at=String(now),nonce="a".repeat(48),body='{"action":"state"}',sig=bridgeSignature(key,at,nonce,body);assert.ok(validBridge(key,at,nonce,body,sig,now));assert.ok(!validBridge(key,at,nonce,body+" ",sig,now));assert.ok(!validBridge(key,at,nonce,body,sig,now+31000));assert.ok(!validPin("123456"));assert.ok(!validPin("111111"));assert.ok(validPin("3851"));assert.ok(!validPin("1234"));assert.ok(!validPin("1111"));assert.notEqual(pinSecret(key,"3851"),"3851");
  const {state}=fixture(),p=portal(state);assert.equal(limitPortal(p,"key",now,1,60000),true);assert.equal(limitPortal(p,"key",now,1,60000),false);
 });
 
+
+test("staff registration enables phone activation only after consent and confirmed ownership; no online application",()=>{
+ const {state,officer}=fixture(),p=portal(state);p.allowNew=true;const c=createCustomer(state,officer.id,{name:"Registered Borrower",phone:"0244000091",branchId:"a"});
+ assert.throws(()=>confirmRegisteredPhone(state,c,officer.id,true),/consent/);c.privacyConsentAt=new Date(now).toISOString();confirmRegisteredPhone(state,c,officer.id,true);
+ const challenge=reserveOtp(p,c.phone,"source","activate","197364",key,now)!;finishOtp(p,challenge.id,true,now);verifyOtp(p,challenge.id,"197364",key,now);
+ const account=accountSetup(state,challenge,"peppered hash",{name:"",branchId:"",consent:true},now);
+ assert.equal(account.customerId,c.id);assert.equal(state.customers.length,1);assert.equal(account.pinVersion,2);assert.equal(maySelfApply(state,c),false);assert.equal(customerView(state,c).canSelfApply,false);
+});
+test("new customer can submit an unpriced intake request while staff commission products",()=>{
+ const {state}=fixture(),p=portal(state);p.allowNew=true;
+ const c={id:"new-request-test",name:"New Applicant",phone:"+233244000099",branchId:"a",active:true,createdBy:"self-service",privacyConsentAt:new Date(now).toISOString()};
+ state.customers.push(c);
+ const r=requestLoan(state,c,{productId:"",principalPesewas:250000,termMonths:4,purpose:"Stock for shop"});
+ assert.equal(r.productId,"");assert.equal(r.status,"new");assert.equal(state.applications.length,0);assert.equal(customerView(state,c).activeRequest,true);
+ assert.throws(()=>requestLoan(state,c,{productId:"",principalPesewas:10000,termMonths:1,purpose:"Stock"}),/current application/);
+});

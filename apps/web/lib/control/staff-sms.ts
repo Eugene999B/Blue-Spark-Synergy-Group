@@ -1,8 +1,8 @@
 import "server-only";
 import { STAFF_ORIGIN } from "../portal-origins";
-export function staffSmsConfigured():boolean {
-  return process.env.BLUE_SPARK_STAFF_SMS_ENABLED==="true" && !!process.env.BLUE_SPARK_ARKESEL_API_KEY?.trim() && /^[A-Za-z0-9 ]{1,11}$/.test(process.env.BLUE_SPARK_ARKESEL_SENDER_ID||"");
-}
+function gatewayConfigured():boolean{return !!process.env.BLUE_SPARK_ARKESEL_API_KEY?.trim()&&/^[A-Za-z0-9 ]{1,11}$/.test(process.env.BLUE_SPARK_ARKESEL_SENDER_ID||"");}
+export function staffSmsConfigured():boolean {return process.env.BLUE_SPARK_STAFF_SMS_ENABLED==="true"&&gatewayConfigured();}
+export function customerSmsConfigured():boolean{return process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED==="true"&&gatewayConfigured();}
 export async function sendStaffLink(phone:string, token:string, purpose:"invite"|"recovery"):Promise<boolean> {
   if(!staffSmsConfigured())return false;
   const path=purpose==="invite"?"/staff/invitation":"/staff/reset-password";
@@ -20,7 +20,7 @@ export async function sendStaffLink(phone:string, token:string, purpose:"invite"
 
 /** Called only after the customer onboarding and sender-approval gates pass. */
 export async function sendCustomerOtp(phone:string,code:string):Promise<boolean>{
- if(!staffSmsConfigured()||process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED!=="true")return false;
+ if(!customerSmsConfigured())return false;
  try{
   const r=await fetch("https://sms.arkesel.com/api/v2/sms/send",{method:"POST",headers:{"api-key":process.env.BLUE_SPARK_ARKESEL_API_KEY!,"content-type":"application/json"},body:JSON.stringify({sender:process.env.BLUE_SPARK_ARKESEL_SENDER_ID,message:"Blue Spark verification code: "+code+". Expires in 5 minutes. Do not share it.",recipients:[phone]}),signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});
   return r.ok&&(await r.json() as {status?:string}).status==="success";

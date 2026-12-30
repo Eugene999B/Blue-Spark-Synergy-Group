@@ -29,7 +29,7 @@ export interface Staff {
   status: StaffStatus; passwordHash: string; failedAttempts: number; lockedUntil: number | null;
   mustChangePassword: boolean; createdBy: string | null; sessionVersion?: string;
 }
-export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string; publicEmail?: string; publishContact?: boolean }
+export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string; publicEmail?: string; supportPhone?:string; supportEmail?:string; whatsapp?:string; supportHours?:string; publishContact?: boolean }
 export interface SecurityPolicy {
   sessionMinutes: number; passwordMinLength: number; lockoutAttempts: number; lockoutMinutes: number;
   mfaRequiredForStaff: boolean; quietHourStart: number; quietHourEnd: number;
@@ -61,7 +61,7 @@ export interface Product {
 }
 export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined" | "cancelled";
-export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; registeredAt?:string; privacyConsentAt?:string; smsServiceConsentAt?:string }
+export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; portalPhoneConfirmedAt?:string; portalPhoneConfirmedBy?:string; registeredAt?:string; privacyConsentAt?:string; smsServiceConsentAt?:string }
 export interface Application {
   termsVersion?:number; createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
@@ -73,6 +73,7 @@ export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted
 export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
+  publicSupport?:import("./public-support").PublicTicket[];
   syntheticTestData?:{version:number;seededAt:string};
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
   staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData; smsCentre?:SmsCentreData; caseData?:CaseData; servicing?:ServicingData;
@@ -325,18 +326,20 @@ export function saveOrganization(state: ControlState, actorId: string, input: Or
   if (legalName.length < 3 || legalName.length > 120) throw new Error("Enter the registered company name.");
   const phone = input.phone.trim() ? normalizePhone(input.phone) : "";
   const publicEmail=(input.publicEmail||"").trim().toLowerCase();
+  const supportEmail=(input.supportEmail||"").trim().toLowerCase(),supportPhone=input.supportPhone?.trim()?normalizePhone(input.supportPhone):"",whatsapp=input.whatsapp?.trim()?normalizePhone(input.whatsapp):"",supportHours=(input.supportHours||"").trim().slice(0,120);
+  if(supportEmail&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail)||supportEmail.length>120))throw new Error("Enter a valid support email.");
   if(publicEmail&&(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(publicEmail)||publicEmail.length>120))throw new Error("Enter a valid company email.");
-  if(input.publishContact&&!phone&&!publicEmail&&!input.address.trim())throw new Error("Enter at least one company contact before publishing.");
+  if(input.publishContact&&!phone&&!publicEmail&&!supportPhone&&!supportEmail&&!whatsapp&&!input.address.trim())throw new Error("Enter at least one company contact before publishing.");
   state.organization = {
     legalName, city: input.city.trim().slice(0, 80), address: input.address.trim().slice(0, 180),
-    phone, registrationNumber: input.registrationNumber.trim().slice(0, 40), publicEmail, publishContact:input.publishContact===true
+    phone, registrationNumber: input.registrationNumber.trim().slice(0, 40), publicEmail,supportPhone,supportEmail,whatsapp,supportHours, publishContact:input.publishContact===true
   };
   audit(state, actorId, "organization.update", legalName);
 }
 /** Explicitly published business details only. No personal or institutional records. */
 export function publishedCompany(state:Pick<ControlState,"organization">) {
   const org=state.organization;
-  return {name:org.legalName,contact:org.publishContact===true?{city:org.city,address:org.address,phone:org.phone,email:org.publicEmail||""}:null};
+  return {name:org.legalName,contact:org.publishContact===true?{city:org.city,address:org.address,phone:org.phone,email:org.publicEmail||"",supportPhone:org.supportPhone||"",supportEmail:org.supportEmail||"",whatsapp:org.whatsapp||"",supportHours:org.supportHours||""}:null};
 }
 export function saveSecurity(state: ControlState, actorId: string, input: SecurityPolicy): void {
   requirePermission(state, actorId, "security.write");
@@ -514,7 +517,7 @@ export function priceProduct(product:Product,principalPesewas:number,termMonths:
 
 export function createCustomer(state: ControlState, actorId: string, input: { name: string; phone: string; branchId: string }): Customer {
   const actor = requirePermission(state, actorId, "customers.write");
-  const branch = state.branches.find(item => item.id === input.branchId && item.active);
+  const branch = state.branches.find(item => item.id === input.branchId && item.active && !item.id.startsWith("bs-test-v1-"));
   if (!branch) throw new Error("Choose an active branch.");
   branchOk(state, actor, branch.id, false);
   const phone = normalizePhone(input.phone);

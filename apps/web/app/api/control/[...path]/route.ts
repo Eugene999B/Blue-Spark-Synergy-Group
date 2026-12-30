@@ -1,6 +1,7 @@
+import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
 import {containsSyntheticId} from "../../../../lib/control/test-data";
 import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
-import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from "../../../../lib/control/customer-portal";
+import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record,confirmRegisteredPhone} from "../../../../lib/control/customer-portal";
 import {changeStaffAssignment} from "../../../../lib/control/engine";
 import {financialReport,financialRows} from "../../../../lib/control/financial-statements";
 import {journalView,createJournal,decideJournal,postJournal,prepareJournalReversal,type JournalLine} from "../../../../lib/control/journal";
@@ -12,7 +13,7 @@ import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import {smsCentreView,createSmsCampaign,reserveSmsBatch,finishSmsBatch,actionSmsCampaign,saveSmsTemplate,deleteSmsTemplate} from "../../../../lib/control/sms-centre";
-import { staffSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
+import { staffSmsConfigured, customerSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
 import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, existingCommitment, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
@@ -81,21 +82,22 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="servicing"&&name!=="accounting/statements") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
+      if(name==="support"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(publicSupportView(state,staff,permissionsOf(state,staff)));}
       if(name==="sms-centre"){if(!staff||staff.mustChangePassword||staff.roleId!=="super")return json({error:"Administrator access required."},403);return json({...smsCentreView(state,staff,process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now()),noticeEnabled:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if(name==="accounting/statements"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);const params=new URL(request.url).searchParams;return json(financialReport(state,staff,permissionsOf(state,staff),String(params.get("from")||""),String(params.get("to")||"")));}
       if(name==="servicing"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(servicingView(state,staff,permissionsOf(state,staff)));}
-      if(name==="portal"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json({...staffPortalView(state,staff,permissionsOf(state,staff)),live:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",verifiedEvidenceAvailable:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",smsAvailable:process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
+      if(name==="portal"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json({...staffPortalView(state,staff,permissionsOf(state,staff)),live:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",verifiedEvidenceAvailable:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",smsAvailable:customerSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
       if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
       const viewer = { testDataPresent:!!state.syntheticTestData, id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
       const p=permissionsOf(state,staff), services=staffPortalView(state,staff,p);
-      return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
+      return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length,publicEnquiries:canSupport(p)?publicSupportView(state,staff,p).tickets.filter(t=>t.status!=="resolved").length:0}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
     });
   } catch (error) { return fail(error); }
 }
@@ -272,8 +274,8 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
           return json({ok:true});
         }
         const requestId=String(body.customerRequestId||"");
-        const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&r.productId===input.productId&&["new","reviewing","needs_info"].includes(r.status)):undefined;
-        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths))throw new Error("The customer request changed. Review it again.");
+        const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&(!r.productId||r.productId===input.productId)&&["new","reviewing","needs_info"].includes(r.status)):undefined;
+        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.productId&&(request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths)))throw new Error("The customer request changed. Review it again.");
         const application=saveApplication(state,staff.id,input,contract);
         if(request){request.status="linked";request.applicationId=application.id;request.assignedTo=staff.id;record(state,staff.id,"portal.loan_link",request.id);}
         return json({ok:true,id:application.id});
@@ -307,6 +309,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        return json({error:"Not found"},404);
       }
       if(name==="terms/read"){if(staff.roleId!=="super")throw new Error("Administrator access required.");return json(termsView(state));}
+      if(name==="support/update")return json({ok:true,id:updatePublicTicket(state,staff,perms,body)});
       if(name==="terms/publish"){if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");return json({ok:true,version:publishTerms(state,staff,body.title,body.text,body.reviewed).version});}
       if(name==="customers/profile/read"){const id=String(body.id||"");const result=await profileFor(state,staff,perms,id,vault);record(state,staff.id,"customer.profile_read",id);return json(result);}
       if(name==="customers/profile/save"){if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding is not enabled.");return json({ok:true,version:await saveProfile(state,staff,perms,String(body.id||""),body.profile as Record<string,unknown>,vault)});}
@@ -332,7 +335,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        const p=permissionsOf(state,staff),data=portal(state);
        if(name==="portal/policy"){
         if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
-        if(body.enabled===true&&(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true"||process.env.BLUE_SPARK_CUSTOMER_SMS_ENABLED!=="true"||!staffSmsConfigured()||!state.smsPolicy?.senderApproved))throw new Error("Onboarding and approved SMS delivery must be enabled privately first.");
+        if(body.enabled===true&&(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true"||!customerSmsConfigured()||!state.smsPolicy?.senderApproved))throw new Error("Onboarding and approved SMS delivery must be enabled privately first.");
         const first=body.firstLoanLimitPesewas===null?undefined:Number(body.firstLoanLimitPesewas);
         const policy=state.businessPolicies.find(p=>p.status==="approved");
         if(first!==undefined&&(!Number.isSafeInteger(first)||first<=0||!policy||first<policy.minPrincipalPesewas||first>policy.maxPrincipalPesewas))throw new Error("Initial loan limit must be within the approved business policy.");
@@ -345,6 +348,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         c.portalBlocked=body.blocked===true;data.sessions=data.sessions.filter(s=>s.customerId!==c.id);record(state,staff.id,"portal.access",c.portalBlocked?"Customer portal blocked":"Customer portal restored");return json({ok:true});
        }
        if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")return json({error:"Customer processing is awaiting authorization."},403);
+       if(name==="portal/confirm-phone"){if(!p.includes("customers.write"))throw new Error("Customer registration permission required.");confirmRegisteredPhone(state,c,staff.id,body.confirmed===true);return json({ok:true});}
        if(name==="portal/message"||name==="portal/messages/read"){
         if(!p.includes("customers.support")&&!p.includes("customers.write"))throw new Error("Support permission required.");
         if(name==="portal/message"){if(!c.active||c.portalBlocked)throw new Error("Customer account is not active.");addMessage(state,c,"staff",String(body.text||""),staff.id);}
@@ -375,8 +379,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(!p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x)))throw new Error("Loan processing permission required.");
         const r=data.requests.find(r=>r.id===body.id&&r.customerId===c.id&&["new","reviewing","needs_info"].includes(r.status));if(!r)throw new Error("Request not found.");
         const decision=String(body.decision||"");
-        if(decision==="reviewing"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Already assigned.");r.assignedTo=staff.id;r.status="reviewing";}
-        else if(decision==="needs_info"||decision==="declined"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Assigned to another officer.");const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");r.status=decision;r.note=note;r.assignedTo=staff.id;}
+        if(decision==="release"){if(!p.includes("lending.branch_review")&&!p.includes("lending.head_office")&&staff.roleId!=="super")throw new Error("Reviewer permission required.");r.assignedTo=undefined;r.status="new";}
+        else if(decision==="reviewing"){if(!p.includes("lending.originate")||p.includes("lending.branch_review")||p.includes("lending.head_office"))throw new Error("A credit officer should take ownership.");if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Already assigned.");r.assignedTo=staff.id;r.status="reviewing";}
+        else if(decision==="needs_info"||decision==="declined"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Assigned to another officer.");const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");r.status=decision;r.note=note;if(p.includes("lending.originate")&&!p.includes("lending.branch_review")&&!p.includes("lending.head_office"))r.assignedTo=staff.id;}
         else throw new Error("Invalid request decision.");record(state,staff.id,"portal.request_review",r.status);return json({ok:true});
        }
        return json({error:"Not found"},404);
@@ -418,7 +423,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
       if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
 
-      if (name === "customers") { if(!body.profile||typeof body.profile!=="object")throw new Error("Provide full customer details and consent.");const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") });await saveProfile(state,staff,perms,customer.id,body.profile as Record<string,unknown>,vault);return json({ ok: true, id: customer.id }); }
+      if (name === "customers") { if(!body.profile||typeof body.profile!=="object")throw new Error("Provide full customer details and consent.");const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") });await saveProfile(state,staff,perms,customer.id,body.profile as Record<string,unknown>,vault);if(body.confirmPhone===true)confirmRegisteredPhone(state,customer,staff.id,true);return json({ ok: true, id: customer.id }); }
       if(name==="customers/active"){setCustomerActive(state,staff.id,String(body.id||""),body.active===true);return json({ok:true});}
       if(name==="customers/identity-review"){recordIdentityReview(state,staff.id,String(body.id||""),String(body.reference||""));return json({ok:true});}
       if(name==="applications/cancel"){cancelApplication(state,staff.id,String(body.id||""),String(body.reason||""));return json({ok:true});}

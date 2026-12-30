@@ -40,6 +40,7 @@ export function middleware(req:NextRequest){
   return new NextResponse(sitemapXml(officialOrigin,publicPaths,portal==="company"?COMPANY_SEARCH_IMAGES:undefined),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"no-store"}});
  }
  const target:Portal=path.startsWith("/customer/")||path==="/customer"?"customer":path==="/"||path.startsWith("/company/")?"company":"staff";
+ if(path==="/api/public-support")return portal&&portal!=="staff"?locked(new NextResponse("Not found",{status:404})):locked(NextResponse.next());
  if(path==="/api/company-profile")return portal&&portal!=="staff"?locked(new NextResponse("Not found",{status:404})):locked(NextResponse.next());
  if(path==="/api/customer"||path==="/api/customer-bridge"){
   const expected=path==="/api/customer"?"customer":"staff";

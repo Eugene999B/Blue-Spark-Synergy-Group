@@ -1,4 +1,5 @@
 "use client";
+import SupportInbox from "./support-inbox";
 import CustomerWorkspace from "./customer-workspace";
 import AuthFrame from "../../components/auth-frame";
 import { COMPANY_ORIGIN, CUSTOMER_ORIGIN } from "../../lib/portal-origins";
@@ -23,16 +24,16 @@ type Viewer={id:string;name:string;roleId:string;permissions:Permission[];mustCh
 type InviteRow={id:string;name:string;phone:string;roleId:string;branchId:string|null;issuedAt:number;expiresAt:number;status:string};
 type State={
   journalDrafts?:(JournalDraft&{createdByName?:string;decidedByName?:string})[];report?:Report|null;ledgerAccounts?:LedgerAccount[];smsConfigured?:boolean;smsSenderApproved?:boolean;smsLog?:SmsRow[];applications?:Application[];
-  customerOnboardingEnabled?:boolean;customers?:{id:string;active:boolean}[];portalSummary?:{enabled:boolean;requests:number;verification:number;unread:number};
+  customerOnboardingEnabled?:boolean;customers?:{id:string;active:boolean}[];portalSummary?:{enabled:boolean;requests:number;verification:number;unread:number;publicEnquiries?:number};
   ready:boolean; setupAvailable?:boolean; adminRecoveryAvailable?:boolean; viewer:Viewer|null; postingEnabled:boolean; smsEnabled:boolean;
-  organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;publishContact?:boolean};
+  organization:{legalName:string;city:string;address:string;phone:string;registrationNumber:string;publicEmail?:string;supportPhone?:string;supportEmail?:string;whatsapp?:string;supportHours?:string;publishContact?:boolean};
   security:{sessionMinutes:number;passwordMinLength:number;lockoutAttempts:number;lockoutMinutes:number;mfaRequiredForStaff:boolean;quietHourStart:number;quietHourEnd:number};
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="support"|"loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
- {key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
+ {key:"support",title:"Website enquiries",icon:MailCheck},{key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
   {key:"account",title:"My account",icon:LockKeyhole},
   {key:"journals",title:"Manual journals",icon:FileText},
   {key:"settings",title:"Settings",icon:Settings2},
@@ -76,7 +77,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
   const customerServices=can("customers.write")||can("customers.support")||loan;
-  const allowed=tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const allowed=tab==="support"?can("customers.support")||can("customers.write"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
     {["organization","branches","business-policy","products","security","terms"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
@@ -88,6 +89,7 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
         {tab==="loan-accounts"&&allowed&&<LoanAccounts viewer={state.viewer}/>}
         {tab==="terms"&&allowed&&<TermsSettings/>}
         {tab==="settings"&&<SettingsLinks permissions={state.viewer.permissions}/>}
+        {tab==="support"&&allowed&&<SupportInbox/>}
         {tab==="customer-services"&&allowed&&<CustomerWorkspace mode="work" permissions={state.viewer.permissions} superAdmin={state.viewer.roleId==="super"}/>}
         {tab==="customer-access"&&allowed&&<CustomerWorkspace mode="settings" permissions={state.viewer.permissions} superAdmin={true}/>}
         {tab==="finance"&&finance&&<Portfolio report={state.report}/>}
@@ -150,6 +152,7 @@ function Overview({state,navigate}:{state:State;navigate:(tab:Tab)=>void}){
    {isAdmin&&<button onClick={()=>navigate("sms")}><Send size={20}/><span>SMS centre</span><ChevronRight size={16}/></button>}
   </div>
   <div className="bs-stat-grid">{[...(can("customers.read","customers.write")?[{label:"Active customers",value:state.customers?.filter(c=>c.active).length||0,Icon:Users}]:[]),...(report?[{label:"Loan files",value:report.count,Icon:FileText},{label:"Awaiting review",value:report.waiting,Icon:ClipboardCheck}]:[]),{label:"Approved products",value:approved,Icon:Wallet},...(isAdmin?[{label:"Active staff",value:active,Icon:Users},{label:"Pending invitations",value:pending,Icon:MailCheck}]:[])].map(({label,value,Icon})=><article className="bs-stat" key={label}><span><Icon size={21}/></span><p>{label}</p><strong>{value}</strong></article>)}</div>
+  {service&&can("customers.write","customers.support")&&<section className="st-work bs-work-card"><div className="bs-section-head"><h2>Website enquiries</h2><a className="bs-secondary" href="/settings?tab=support">Open inbox <ChevronRight size={16}/></a></div><p>{service.publicEnquiries||0} open messages from the website</p></section>}
   {service&&can("customers.write","customers.support","lending.originate","lending.branch_review","lending.head_office")&&<section className="st-work bs-work-card"><div className="bs-section-head"><h2>Customer work queue</h2><button className="bs-secondary" onClick={()=>navigate("customer-services")}>Open queue <ChevronRight size={16}/></button></div><div className="bs-task-list">{[{label:"Loan requests",value:service.requests,Icon:FileText},{label:"Verification cases",value:service.verification,Icon:ShieldCheck},{label:"Unread messages",value:service.unread,Icon:MailCheck}].map(({label,value,Icon})=><button key={label} onClick={()=>navigate("customer-services")}><Icon size={20}/><span>{label}</span><strong>{value}</strong><ChevronRight size={16}/></button>)}</div></section>}
   {isAdmin&&<article className="st-work bs-work-card"><h2>Institution readiness</h2><div className="bs-action-list">
  {([{ready:realBranches.some(b=>b.active),label:"Active branch",tab:"branches"},{ready:state.businessPolicies.some(p=>p.status==="approved"),label:"Approved business policy",tab:"business-policy"},{ready:realProducts.some(p=>p.status==="approved"&&p.pricingVerified),label:"Approved loan product",tab:"products"},{ready:realStaff.filter(s=>s.status==="active"&&!s.mustChangePassword).length>1,label:"Independent staff accounts",tab:"staff"},{ready:state.smsEnabled,label:"Approved SMS sender",tab:"sms"},{ready:!!state.customerOnboardingEnabled,label:"Customer registration",tab:"customer-access"},{ready:!!state.portalSummary?.enabled,label:"Customer portal",tab:"customer-access"}] as {ready:boolean;label:string;tab:Tab}[]).map(item=><button key={item.label} onClick={()=>navigate(item.tab)}><span>{item.label}</span><b className={"bs-status "+(item.ready?"active":"pending")}>{item.ready?"Ready":"Action required"}</b><ChevronRight size={16}/></button>)}
@@ -168,7 +171,12 @@ function OrganizationForm({state,onSaved,onError}:{state:State;onSaved:(m:string
     <label><span>Business phone</span><input type="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})}/></label>
     <label><span>Business email</span><input type="email" value={form.publicEmail||""} onChange={e=>setForm({...form,publicEmail:e.target.value})}/></label>
     <label><span>Address</span><input value={form.address} onChange={e=>setForm({...form,address:e.target.value})}/></label>
-  </div><label className="st-toggle"><span><b>Publish company contact details</b><small>Show only approved business phone, email and address on the public website.</small></span><input type="checkbox" checked={!!form.publishContact} onChange={e=>setForm({...form,publishContact:e.target.checked})}/></label><button className="st-primary" type="submit">Save company profile</button></form>;
+  </div><h2>Customer support channels</h2><div className="st-fields">
+    <label><span>Support telephone</span><input type="tel" value={form.supportPhone||""} onChange={e=>setForm({...form,supportPhone:e.target.value})}/></label>
+    <label><span>Support email</span><input type="email" value={form.supportEmail||""} onChange={e=>setForm({...form,supportEmail:e.target.value})}/></label>
+    <label><span>WhatsApp number</span><input type="tel" value={form.whatsapp||""} onChange={e=>setForm({...form,whatsapp:e.target.value})}/></label>
+    <label><span>Support opening hours</span><input maxLength={120} value={form.supportHours||""} onChange={e=>setForm({...form,supportHours:e.target.value})} placeholder="e.g. Mon–Fri, 8am–5pm"/></label>
+    </div><label className="st-toggle"><span><b>Publish company contact details</b><small>Show business and support contacts on the public website. Unpublished contact information stays private.</small></span><input type="checkbox" checked={!!form.publishContact} onChange={e=>setForm({...form,publishContact:e.target.checked})}/></label><button className="st-primary" type="submit">Save company profile</button></form>;
 }
 function BranchForm({state,onSaved,onError}:{state:State;onSaved:(m:string)=>Promise<void>;onError:(m:string)=>void}){
   const [code,setCode]=useState("");const [name,setName]=useState("");
