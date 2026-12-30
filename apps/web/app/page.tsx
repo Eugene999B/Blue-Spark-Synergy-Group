@@ -31,7 +31,7 @@ const frequentlyAsked=[
 ] as const;
 
 function Brand(){return <a href="/" className="bl-brand" aria-label="Blue Spark Synergy Group home"><img src="/logo-official.svg" alt="" width={65} height={50}/><span><strong>Blue Spark<span className="bl-brand-dot">.</span></strong><small>SYNERGY GROUP</small></span></a>}
-function Credit({href,author,description}:{href:string;author:string;description:string}){return <figcaption className="bl-credit">{description} · Photo: <a href={href} target="_blank" rel="noreferrer">{author}</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a> · resized/cropped; illustrative, not a customer endorsement.</figcaption>}
+function Credit({href,author,description}:{href:string;author:string;description:string}){return <figcaption className="bl-credit">{description} · <a href={href} target="_blank" rel="noreferrer">Photo: {author} / Pexels</a> · Illustrative photography; not Blue Spark customers.</figcaption>}
 
 export default async function Home(){
  const profile=await companyProfile();const contact=profile.contact;
@@ -53,8 +53,8 @@ export default async function Home(){
      <div className="bl-hero-return"><span className="bl-hero-return-icon"><Smartphone size={21}/></span><div><strong>Already a Blue Spark customer?</strong><a href={customerLogin}>Access your account <ArrowRight size={14}/></a></div></div>
     </div>
     <figure className="bl-hero-figure">
-     <div className="bl-hero-image"><Image src="/images/ghana-shop.webp" alt="Shopkeeper in her colourful stocked store in Abelemkpe, Accra, Ghana" fill priority sizes="(max-width: 800px) 100vw, 48vw" className="bl-photo"/><div className="bl-photo-label"><span className="bl-photo-signal"/><span>Enterprise in Ghana<br/><strong>Everyday ambition.</strong></span></div></div>
-     <Credit href="https://commons.wikimedia.org/wiki/File:Container_store,_Accra.jpg" author="S*c*hart" description="Abelemkpe, Accra"/>
+     <div className="bl-hero-image"><Image src="/images/enterprise-team.webp" alt="Two professional businesswomen holding laptops" fill priority sizes="(max-width: 800px) 100vw, 48vw" className="bl-photo"/><div className="bl-photo-label"><span className="bl-photo-signal"/><span>Business &amp; enterprise<br/><strong>Ready for what’s next.</strong></span></div></div>
+     <Credit href="https://www.pexels.com/photo/confident-african-businesswomen-collaborating-in-lagos-office-30690402/" author="Ninthgrid" description="Enterprise photography, Lagos"/>
     </figure>
    </div>
    <div className="bl-quick">
@@ -68,7 +68,7 @@ export default async function Home(){
    <div className="bl-service-grid">{pathways.map(({title,text,href,action,Icon,tone})=><a className={"bl-service bl-service-"+tone} href={href} key={title}><div className="bl-service-top"><span className="bl-service-icon"><Icon size={30} strokeWidth={1.8}/></span><ArrowUpRight size={25}/></div><h3>{title}</h3><p>{text}</p><span className="bl-service-link">{action} <ArrowRight size={17}/></span></a>)}</div>
   </div></section>
   <section className="bl-process bl-section" id="how-it-works"><div className="bl-wrap bl-process-grid">
-   <figure className="bl-work-figure"><div className="bl-work-image"><Image src="/images/ghana-weaver.webp" alt="A Ghanaian craftsman weaving on a traditional kente loom" fill sizes="(max-width: 800px) 100vw, 46vw" className="bl-photo"/><div className="bl-work-note"><ShieldCheck size={27}/><p><strong>Know before you borrow.</strong><span>Understand your loan terms first.</span></p></div></div><Credit href="https://commons.wikimedia.org/wiki/File:A_kente_weaver_at_work.jpg" author="Bright Kwame Ayisi" description="Kente weaving in Ghana"/></figure>
+   <figure className="bl-work-figure"><div className="bl-work-image"><Image src="/images/enterprise-work.webp" alt="Entrepreneur working on a laptop beside her packaged products" fill sizes="(max-width: 800px) 100vw, 46vw" className="bl-photo"/><div className="bl-work-note"><ShieldCheck size={27}/><p><strong>Know before you borrow.</strong><span>Understand your loan terms first.</span></p></div></div><Credit href="https://www.pexels.com/photo/a-woman-typing-while-looking-at-boxes-7552726/" author="Hanna Pad" description="Small-business photography"/></figure>
    <div className="bl-process-copy"><h2>Finance made<br className="bl-desktop-br"/> understandable<span>.</span></h2><p>Every loan is subject to staff review and approved policy. Know the cost and repayment terms before you commit.</p>
     <ol className="bl-steps">{steps.map(({title,text,Icon})=><li key={title}><span className="bl-step-icon"><Icon size={23}/></span><div><h3>{title}</h3><p>{text}</p></div></li>)}</ol>
     <a className="bl-link" href={loanHelp}>Learn about the application process <ArrowRight size={18}/></a>
