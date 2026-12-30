@@ -22,8 +22,8 @@ export async function canonicalContract(product:Product,principal:number,term:nu
 export async function validateProductSchedules(product:Product){
  const batch=[];
  for(let term=product.minTermMonths;term<=product.maxTermMonths;term++){
-  for(const principal of new Set([product.minPrincipalPesewas,product.maxPrincipalPesewas]))batch.push(contractInput(product,principal,term));
+  for(const principal of new Set([product.minPrincipalPesewas,product.maxPrincipalPesewas]))for(const rate of new Set([product.annualRatePercent,product.manualRateMinPercent??product.annualRatePercent,product.manualRateMaxPercent??product.annualRatePercent]))batch.push(contractInput({...product,annualRatePercent:rate},principal,term));
  }
- const result=await request("/api/contracts/validate",batch);
- if(result.validated!==batch.length||!batch.length)throw new Error("Schedule validation did not complete.");
+ if(!batch.length)throw new Error("Schedule validation did not complete.");
+ for(let i=0;i<batch.length;i+=120){const chunk=batch.slice(i,i+120),result=await request("/api/contracts/validate",chunk);if(result.validated!==chunk.length)throw new Error("Schedule validation did not complete.");}
 }

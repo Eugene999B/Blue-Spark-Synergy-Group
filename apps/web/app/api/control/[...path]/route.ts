@@ -15,7 +15,7 @@ import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffIn
 import {smsCentreView,createSmsCampaign,reserveSmsBatch,finishSmsBatch,actionSmsCampaign,saveSmsTemplate,deleteSmsTemplate} from "../../../../lib/control/sms-centre";
 import { staffSmsConfigured, customerSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
 import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
-import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, existingCommitment, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
+import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, existingCommitment, applicationProduct, canOriginate, servicingPolicyReady, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
 import { isIP } from "node:net";
 import { cookie, clearCookie, sessionStaff, seal } from "../../../../lib/control/session";
@@ -245,20 +245,28 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(approve)await validateProductSchedules(checked.product);
       return await locked(async state=>{const staff=await actor(state);const current=state.products.find(p=>p.id===id);if(staff.id!==checked.staffId||JSON.stringify(current)!==JSON.stringify(checked.product))throw new Error("Product changed while pricing. Review again.");decideProduct(state,staff.id,id,approve,approve);return json({ok:true});});
     }
-    if(name==="applications"||name==="applications/submit"){
+    if(name==="applications"||name==="applications/submit"||name==="applications/preview"){
       if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")return json({error:"Customer onboarding and lending are not enabled."},403);
-      const input:ApplicationInput={id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
+      const input:ApplicationInput={manualRatePercent:body.manualRatePercent===undefined?undefined:String(body.manualRatePercent),manualRateReason:body.manualRateReason===undefined?undefined:String(body.manualRateReason),id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
 
       const checked=await readControl(async state=>{
-        const staff=await actor(state);if(!permissionsOf(state,staff).includes("lending.originate"))throw new Error("Not authorized");
+        const staff=await actor(state);if(!canOriginate(staff.roleId,permissionsOf(state,staff)))throw new Error("Not authorized");
         const id=name==="applications/submit"?String(body.id||""):input.id;
         const app=id?state.applications.find(a=>a.id===id&&a.status==="draft"&&a.originatedBy===staff.id):undefined;
         if(id&&!app)throw new Error("Only your own draft may be changed.");
         const target=name==="applications/submit"?app:input;if(!target)throw new Error("Draft not found.");
         const product=state.products.find(p=>p.id===target.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a verified approved product.");
-        assertProductPolicy(state,product);return {product,app,target,staffId:staff.id};
+        assertProductPolicy(state,product);
+        if(!servicingPolicyReady(product))throw new Error("Revise the product to use supported repayment terms before preparing a loan.");
+        const customer=state.customers.find(c=>c.id===target.customerId&&c.active);
+        if(!customer||!(permissionsOf(state,staff).includes("scope.all")&&staff.branchId===null)&&customer.branchId!==staff.branchId)throw new Error("Customer unavailable.");
+        const pricingProduct=applicationProduct(product,target.manualRatePercent,target.manualRateReason);
+        const commitment=existingCommitment(state,customer.id,app?.id);
+        return {product,pricingProduct,app,target,commitment,staffId:staff.id};
       });
-      const contract=await canonicalContract(checked.product,checked.target.principalPesewas,checked.target.termMonths);
+      if(name==="applications/preview")limit("loan-preview:"+checked.staffId);
+      const contract=await canonicalContract(checked.pricingProduct,checked.target.principalPesewas,checked.target.termMonths);
+      if(name==="applications/preview")return json(priceProduct(checked.pricingProduct,input.principalPesewas,input.termMonths,input.monthlyIncomePesewas,contract,(input.externalDebtPesewas||0)+checked.commitment));
       return locked(async (state,vault)=>{
         const staff=await actor(state);if(staff.id!==checked.staffId)throw new Error("Sign in again.");
         if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding and lending are not enabled.");
@@ -275,7 +283,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         }
         const requestId=String(body.customerRequestId||"");
         const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&(!r.productId||r.productId===input.productId)&&["new","reviewing","needs_info"].includes(r.status)):undefined;
-        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.productId&&(request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths)))throw new Error("The customer request changed. Review it again.");
+        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.productId&&(request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths||Number(checked.pricingProduct.annualRatePercent)!==Number(checked.product.annualRatePercent))))throw new Error("The customer request changed. Review it again.");
         const application=saveApplication(state,staff.id,input,contract);
         if(request){request.status="linked";request.applicationId=application.id;request.assignedTo=staff.id;record(state,staff.id,"portal.loan_link",request.id);}
         return json({ok:true,id:application.id});
@@ -380,8 +388,8 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         const r=data.requests.find(r=>r.id===body.id&&r.customerId===c.id&&["new","reviewing","needs_info"].includes(r.status));if(!r)throw new Error("Request not found.");
         const decision=String(body.decision||"");
         if(decision==="release"){if(!p.includes("lending.branch_review")&&!p.includes("lending.head_office")&&staff.roleId!=="super")throw new Error("Reviewer permission required.");r.assignedTo=undefined;r.status="new";}
-        else if(decision==="reviewing"){if(!p.includes("lending.originate")||p.includes("lending.branch_review")||p.includes("lending.head_office"))throw new Error("A credit officer should take ownership.");if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Already assigned.");r.assignedTo=staff.id;r.status="reviewing";}
-        else if(decision==="needs_info"||decision==="declined"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Assigned to another officer.");const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");r.status=decision;r.note=note;if(p.includes("lending.originate")&&!p.includes("lending.branch_review")&&!p.includes("lending.head_office"))r.assignedTo=staff.id;}
+        else if(decision==="reviewing"){if(!canOriginate(staff.roleId,p))throw new Error("An authorized originator should take ownership.");if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Already assigned.");r.assignedTo=staff.id;r.status="reviewing";}
+        else if(decision==="needs_info"||decision==="declined"){if(r.assignedTo&&r.assignedTo!==staff.id)throw new Error("Assigned to another officer.");const note=String(body.note||"").trim();if(note.length<5||note.length>240)throw new Error("Enter a reason.");r.status=decision;r.note=note;if(canOriginate(staff.roleId,p))r.assignedTo=staff.id;}
         else throw new Error("Invalid request decision.");record(state,staff.id,"portal.request_review",r.status);return json({ok:true});
        }
        return json({error:"Not found"},404);
@@ -396,7 +404,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        const draft=createJournal(state,staff,permissionsOf(state,staff),{branchId:String(body.branchId||""),date:String(body.date||""),reference:String(body.reference||""),description:String(body.description||""),lines:Array.isArray(body.lines)?body.lines as JournalLine[]:[]});return json({ok:true,id:draft.id});
       }
       if(name==="accounting/journals/decide"){decideJournal(state,staff,permissionsOf(state,staff),String(body.id||""),body.approve===true,String(body.reason||""));return json({ok:true});}
-      if(name==="accounting/journals/post"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");postJournal(state,staff,perms,String(body.id||""),String(body.sourceReference||""),body.attested===true,postingAllowed());return json({ok:true});}
+      if(name==="accounting/journals/post"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");postJournal(state,staff,perms,String(body.id||""),String(body.sourceReference||""),body.attested===true,process.env.REAL_CUSTOMER_DATA_ENABLED==="true"&&process.env.FINANCIAL_POSTING_ENABLED==="true");return json({ok:true});}
       if(name==="accounting/journals/reversal"){const j=prepareJournalReversal(state,staff,perms,String(body.id||""),String(body.date||""),String(body.reference||""),String(body.reason||""));return json({ok:true,id:j.id});}
       if(name==="accounting/statements/export"){const r=financialReport(state,staff,perms,String(body.from||""),String(body.to||""));recordExport(state,staff.id,"financial-statements");return new Response(csv(state.syntheticTestData?[["PRE-LAUNCH TEST DATA: includes fictional records; not genuine business activity."],...financialRows(r)]:financialRows(r)),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="blue-spark-financial-statements.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
       if(name==="accounting/accounts"){addLedgerAccount(state,staff.id,{code:String(body.code||""),name:String(body.name||""),type:String(body.type||"")});return json({ok:true});}

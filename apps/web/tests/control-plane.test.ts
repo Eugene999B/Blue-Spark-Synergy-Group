@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {portal} from "../lib/control/customer-portal.ts";
 import {
   addFirstAdministrator, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, type BusinessLimits, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
-  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
+  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, applicationProduct, canOriginate, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
 const password = "Correct-Horse-12";
@@ -23,7 +23,7 @@ assert.equal(officer.mustChangePassword, true);
 const head = createStaff(state, admin.id, { name: "Efua Sarpong", phone: "0554000004", roleId: "head", branchId: null, password }, "hash-head");
 
 const limits:BusinessLimits={minPrincipalPesewas:50000,maxPrincipalPesewas:2000000,minTermMonths:1,maxTermMonths:6,maxAnnualRatePercent:"30",maxTermRatePercent:"25",maxLateAnnualRatePercent:"15",maxProcessingFeePesewas:10000,maxProcessingFeeBps:300,maxCollateralPesewas:20000,maxCollateralBps:1000,maxInstallmentToIncomeBps:4000,minGuarantors:0,maxGuarantors:5,maxBranchApprovalPesewas:500000,minGraceDays:0,maxGraceDays:15};
-const fixtureProduct=(code="WK-01")=>({...blankProduct(code,limits),name:"Working capital test fixture",annualRatePercent:"24",lateAnnualRatePercent:"12",graceDays:3,processingFeeBps:200,minGuarantors:1,earlySettlement:"REBATE_UNEARNED_INTEREST" as const,unearnedRebateBps:10000});
+const fixtureProduct=(code="WK-01")=>({...blankProduct(code,limits),name:"Working capital test fixture",annualRatePercent:"24",lateAnnualRatePercent:"12",lateInterestBasis:"OVERDUE_PRINCIPAL" as const,graceDays:3,processingFeeBps:200,minGuarantors:1,earlySettlement:"CONTRACTUAL_REMAINING" as const,unearnedRebateBps:0});
 assert.throws(()=>saveProduct(state,officer.id,fixtureProduct()),/approved institution business policy/);
 assert.throws(()=>proposeBusinessPolicy(state,officer.id,limits),/permission/);
 const businessPolicy=proposeBusinessPolicy(state,admin.id,limits);
@@ -39,6 +39,14 @@ assert.throws(() => decideProduct(state, officer.id, draft.id, true), /permissio
 assert.throws(()=>decideProduct(state,head.id,draft.id,true),/Validate/);
 decideProduct(state, head.id, draft.id, true,true);
 assert.equal(state.products.find(item => item.id === draft.id)?.status, "approved");
+assert.equal(canOriginate("super",["lending.originate","lending.branch_review","lending.head_office"]),true);
+assert.equal(canOriginate("manager",["lending.originate","lending.branch_review"]),false);
+assert.throws(()=>applicationProduct(draft,"20","Manual adjustment"),/outside the approved/);
+const range={...draft,manualRateMinPercent:"20",manualRateMaxPercent:"28"};
+assert.equal(applicationProduct(range,"22","Approved exception").annualRatePercent,"22");
+assert.throws(()=>applicationProduct(range,"22"),/Explain/);
+assert.throws(()=>assertProductPolicy(state,{...range,manualRateMaxPercent:"31"}),/outside institution policy/);
+
 // Canonical Kotlin fixture: GH₵1,000, 24% annual, 3 months, 12 weekly instalments.
 let remaining=100000;
 const flatContract:CanonicalContract={quote:{principalPesewas:100000,interestPesewas:6000,repaymentPesewas:106000,netCashPesewas:98000,instalments:12,method:"FLAT"},schedule:Array.from({length:12},(_,i)=>{const payment=8833+(i<4?1:0),principal=payment-500;remaining-=principal;return {number:i+1,principalPesewas:principal,interestPesewas:500,paymentPesewas:payment,principalBalancePesewas:remaining};})};

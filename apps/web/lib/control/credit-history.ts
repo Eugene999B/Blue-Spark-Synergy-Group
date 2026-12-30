@@ -6,14 +6,14 @@ export function repaymentHistory(s:ControlState,customerId:string,asOf=currentDa
  let matured=0,onTime=0,settled=0,overdue=0,daysPastDue=0,consistent=true;
  for(const a of accounts){
   const payments=transactions.filter(t=>t.applicationId===a.applicationId).sort((x,y)=>x.date.localeCompare(y.date)||x.createdAt.localeCompare(y.createdAt));
-  const m=accountMetrics(a,asOf);overdue+=m.overdue;daysPastDue=Math.max(daysPastDue,m.daysPastDue);
-  const effective=payments.reduce((n,t)=>n+t.amountPesewas,0);if(effective!==a.totalRepaymentPesewas-m.balance){consistent=false;continue;}
-  if(m.balance===0)settled++;
+  const m=accountMetrics(a,asOf);overdue+=m.overdue+m.lateInterest;daysPastDue=Math.max(daysPastDue,m.daysPastDue);
+  const effective=payments.reduce((n,t)=>n+t.amountPesewas-(t.lateInterestPesewas||0),0);if(effective!==a.totalRepaymentPesewas-m.balance){consistent=false;continue;}
+  if(m.totalDue===0)settled++;
   let required=0,received=0,index=0;
   for(const d of a.dues){
    required+=d.paymentPesewas;
    if(d.date>asOf)break;
-   while(index<payments.length&&payments[index].date<=d.date){received+=payments[index].amountPesewas;index++;}
+   while(index<payments.length&&payments[index].date<=d.date){received+=payments[index].amountPesewas-(payments[index].lateInterestPesewas||0);index++;}
    matured++;if(received>=required)onTime++;
   }
  }

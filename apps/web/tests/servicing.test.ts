@@ -6,7 +6,7 @@ import {portal,customerView} from "../lib/control/customer-portal.ts";
 import {saveMapping,datedSchedule,createPlan,createTransaction,reviewTransaction,outstanding,allocatePayment,servicingView} from "../lib/control/servicing.ts";
 import {reportFor,exportRows} from "../lib/control/reporting.ts";
 const today=new Date().toISOString().slice(0,10);
-function fixture(){
+function fixture(late=false){
  const s=emptyState(),maker={id:"maker",name:"Maker",roleId:"cashier",branchId:"b",status:"active"} as Staff,reviewer={id:"reviewer",name:"Reviewer",roleId:"head",branchId:null,status:"active"} as Staff,admin={...reviewer,id:"admin",roleId:"super"};
  const mp=["lending.disburse","lending.collect"] as const,rp=["finance.read","finance.review","scope.all"] as const;
  s.staff.push(maker,reviewer,admin);s.branches.push({id:"b",name:"Branch",code:"B",active:true});
@@ -15,13 +15,14 @@ function fixture(){
  for(const kind of ["portrait","ghana-card-front","ghana-card-back","bank-statement","signed-agreement","transaction-proof"] as const)data.evidence.push({id:kind,customerId:"c",kind,mime:"application/pdf",size:10,createdAt:"9999-01-01",createdBy:maker.id});
  data.terms.push({version:1,title:"Terms",text:"Test",publishedAt:"now",publishedBy:"admin"});
  portal(s).kyc.push({customerId:"c",status:"verified",method:"authorized_biometric",requestedAt:"now",reference:"verified",verifiedAt:"now",verifiedBy:"verifier"});
- const a={id:"app",customerId:"c",productId:"P",branchId:"b",principalPesewas:100000,termMonths:2,status:"approved",originatedBy:"officer",termsVersion:1,identityReviewedBy:"verifier",repaymentPesewas:120000,interestPesewas:20000,feePesewas:1000,policy:{...blankProduct("P"),frequency:"MONTHLY",lateAnnualRatePercent:"0",allowPartial:true},price:{processingFeePesewas:1000,collateralPesewas:5000,riskPremiumPesewas:0,netBeforeOldLoanPesewas:94000,schedule:[1,2].map(number=>({number,principalPesewas:50000,interestPesewas:10000,paymentPesewas:60000,principalBalancePesewas:100000-number*50000}))}} as Application;
+ const a={id:"app",customerId:"c",productId:"P",branchId:"b",principalPesewas:100000,termMonths:2,status:"approved",originatedBy:"officer",termsVersion:1,identityReviewedBy:"verifier",repaymentPesewas:120000,interestPesewas:20000,feePesewas:1000,policy:{...blankProduct("P"),frequency:"MONTHLY",lateAnnualRatePercent:late?"36.5":"0",lateInterestBasis:late?"OVERDUE_PRINCIPAL":undefined,graceDays:late?5:0,allowPartial:true},price:{processingFeePesewas:1000,collateralPesewas:5000,riskPremiumPesewas:0,netBeforeOldLoanPesewas:94000,schedule:[1,2].map(number=>({number,principalPesewas:50000,interestPesewas:10000,paymentPesewas:60000,principalBalancePesewas:100000-number*50000}))}} as Application;
  s.applications.push(a);const mapping={cash:"cash",principal:"principal",fee:"fee",interest:"interest",collateral:"collateral"};
  s.ledgerAccounts=(["cash","principal","fee","interest","collateral"] as const).map(id=>({id,code:id,name:id,type:id==="cash"||id==="principal"?"ASSET":id==="collateral"?"LIABILITY":"INCOME",active:true}));
  saveMapping(s,admin,["scope.all"],mapping);
  const plan=createPlan(s,maker,mp,a.id,today);
+ if(late){const date=new Date(today+"T00:00:00Z");date.setUTCDate(date.getUTCDate()-50);plan.releaseDate=date.toISOString().slice(0,10);}
  for(const kind of ["dated-agreement","disclosure"]){data.issued.push({id:kind,token:"a".repeat(48),applicationId:a.id,customerId:"c",kind,issuedAt:"2020-01-01",issuedBy:maker.id,revision:revisionOf(a),sha256:"hash",termsVersion:1,planId:kind==="dated-agreement"?plan.id:undefined});}
- function tx(kind:"release"|"payment"|"collateral_return",amountPesewas:number,reference:string){const evidenceId=reference;data.evidence.push({id:evidenceId,customerId:"c",kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});return createTransaction(s,maker,mp,{id:a.id,kind,amountPesewas,date:today,method:"bank",reference,evidenceId,agreementId:"dated-agreement",signedEvidenceId:"signed-agreement",attested:true});}
+ function tx(kind:"release"|"payment"|"collateral_return",amountPesewas:number,reference:string,date=kind==="release"?plan.releaseDate:today){const evidenceId=reference;data.evidence.push({id:evidenceId,customerId:"c",kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});return createTransaction(s,maker,mp,{id:a.id,kind,amountPesewas,date,method:"bank",reference,evidenceId,agreementId:"dated-agreement",signedEvidenceId:"signed-agreement",attested:true});}
  return {s,maker,reviewer,mp,rp,a,plan,tx,data};
 }
 test("contract dates clip monthly end-date and weekly remain seven days apart",()=>{
@@ -85,4 +86,37 @@ test("credit history uses only matured schedule and unreversed confirmed repayme
  const end=tx("payment",60000,"HIST-PAY2");post(end);
  const h=repaymentHistory(s,"c");assert.equal(h.onTimePercent,100);assert.equal(h.settled,1);
  assert.equal(requestCeiling(s,"c").tier,"initial");assert.equal(repaymentHistory(s,"other").onTimePercent,null);
+});
+
+import {lateInterestDue,initialLateInterest} from "../lib/control/late-interest.ts";
+test("late interest uses only overdue principal after grace, is non-compounding, and is allocated before contractual amounts",()=>{
+ const {s,maker,reviewer,rp,mp,tx,data,a}=fixture(true);
+ const post=(t:ReturnType<typeof tx>)=>reviewTransaction(s,reviewer,rp,t.id,true,"",true);
+ post(tx("release",94000,"LATE-REL"));
+ const ac=s.servicing!.accounts[0];
+ const elapsed=Math.floor((Date.parse(today)-Date.parse(ac.dues[0].date))/86400000)-5;
+ const late=elapsed*50; // 36.5% annual = 0.1% daily, 50,000 pesewas of overdue principal
+ assert.ok(late>0);assert.equal(lateInterestDue(ac,today),late);assert.equal(outstanding(ac),120000+late);
+ const p=tx("payment",late+20000,"LATE-PAY");
+ assert.equal(accountMetrics(ac).totalDue,120000+late); // pending cannot alter balance
+ post(p);assert.equal(p.lateInterestPesewas,late);assert.equal(p.interestPesewas,10000);assert.equal(p.principalPesewas,10000);assert.equal(p.lines!.reduce((n,l)=>n+l.debitPesewas-l.creditPesewas,0),0);assert.equal(outstanding(ac),100000);
+ assert.equal(reportFor(s,reviewer,rp)!.servicing!.lateInterestReceived,late);
+ assert.equal(customerView(s,s.customers[0]).loanAccounts[0].balance,100000);
+ assert.equal(customerView(s,s.customers[0]).loanAccounts[0].lateInterest,0);
+ assert.equal(repaymentHistory(s,"c").consistent,true);
+ data.evidence.push({id:"late-correct",customerId:"c",applicationId:a.id,kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});
+ const reversal=createTransaction(s,maker,[...mp,"lending.reverse"],{id:a.id,kind:"reversal",amountPesewas:p.amountPesewas,date:today,method:"bank",reference:"LATE-CORRECT",evidenceId:"late-correct",reversesId:p.id,correctionReason:"External payment reversed",attested:true});
+ post(reversal);assert.equal(outstanding(ac),120000+late);assert.equal(lateInterestDue(ac),late);assert.equal(reportFor(s,reviewer,rp)!.servicing!.lateInterestReceived,0);
+});
+test("late calculation keeps exact fractional carry and stops charging principal after payment",()=>{
+ const {s,reviewer,rp,tx}=fixture();reviewTransaction(s,reviewer,rp,tx("release",94000,"CALC-REL").id,true,"",true);
+ const ac=structuredClone(s.servicing!.accounts[0]);
+ ac.releaseDate="2025-01-01";ac.dues[0].date="2025-02-01";ac.dues[1].date="2025-03-01";
+ ac.lateInterest=initialLateInterest(ac.releaseDate,"36.5",2);
+ assert.equal(lateInterestDue(ac,"2025-02-03"),0);
+ assert.equal(lateInterestDue(ac,"2025-02-13"),500);
+ const alloc=allocatePayment(ac,20500,true,"2025-02-13");assert.equal(alloc.penalty,500);assert.equal(alloc.principal,10000);ac.dues=alloc.dues;ac.lateInterest=alloc.lateInterest;
+ assert.equal(lateInterestDue(ac,"2025-02-23"),400);
+ assert.throws(()=>allocatePayment(ac,200000,true,"2025-02-23"),/exceeds/);
+ assert.throws(()=>lateInterestDue(ac,"2025-02-12"),/before/);
 });

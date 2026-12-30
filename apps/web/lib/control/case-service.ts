@@ -1,5 +1,5 @@
 import {randomBytes,createHash} from "node:crypto";
-import {cases,completeness,validateProfile,identityHash,evidenceScope,loanScope,parseEvidence,revisionOf,currentTerms,defaultTerms,defaultTermsTitle,type Profile,type TermsVersion,type IssuedDocument} from "./case-files";
+import {accountStatementRevision,cases,completeness,validateProfile,identityHash,evidenceScope,loanScope,parseEvidence,revisionOf,currentTerms,defaultTerms,defaultTermsTitle,type Profile,type TermsVersion,type IssuedDocument} from "./case-files";
 import type {ControlState,Staff,Permission} from "./engine";
 import type {EvidenceVault} from "./store";
 import {servicingScope,openPlan,accountFor} from "./servicing";
@@ -73,7 +73,7 @@ export async function kycPdf(s:ControlState,staff:Staff,p:Permission[],id:string
  const c=evidenceScope(s,staff,p,id),profile=await loadProfile(s,id,vault),photo=await portraitFor(s,id,vault);if(!profile)throw new Error("Complete the customer details first.");const bytes=await customerKycDocument(s,c,profile,photo,completeness(s,id),staff);audit(s,staff,"customer.kyc_pdf","Customer "+id);return Buffer.from(bytes);
 }
 
-export function financialDocumentRevision(s:ControlState,id:string){const ac=accountFor(s,id);if(!ac)throw new Error("Loan account unavailable.");return createHash("sha256").update(JSON.stringify({account:ac,transactions:s.servicing!.transactions.filter(t=>t.applicationId===id&&t.status==="posted").map(t=>t.id)})).digest("hex");}
+export const financialDocumentRevision=accountStatementRevision;
 export async function issueFinancialDocument(s:ControlState,staff:Staff,p:Permission[],id:string,kind:string,transactionId:string,vault?:EvidenceVault){
  const a=servicingScope(s,staff,p,id),storage=requireVault(vault),data=cases(s);if(kind!=="receipt"&&kind!=="statement")throw new Error("Document unavailable.");
  const t=kind==="receipt"?s.servicing?.transactions.find(t=>t.id===transactionId&&t.applicationId===id&&t.status==="posted"):undefined;

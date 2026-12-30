@@ -1,3 +1,4 @@
+import {lateInterestDue} from "./late-interest.ts";
 import {createCipheriv,createDecipheriv,createHmac,createHash,randomBytes} from "node:crypto";
 import type {Application,ControlState,Customer,Staff,Permission} from "./engine";
 export const evidenceKinds=["portrait","ghana-card-front","ghana-card-back","income-evidence","bank-statement","address-evidence","guarantor-consent","signed-agreement","transaction-proof","reconciliation-proof","other"] as const;
@@ -71,13 +72,17 @@ export function completeness(s:ControlState,id:string){
 }
 export function assertCaseReady(s:ControlState,id:string){if(!completeness(s,id).ready)throw new Error("Complete the customer KYC file and required documents before submitting.");if(!currentTerms(s))throw new Error("Publish reviewed agreement terms in Settings before submitting.");}
 export const revisionOf=(a:Application)=>createHash("sha256").update(JSON.stringify({customerId:a.customerId,productId:a.productId,principal:a.principalPesewas,term:a.termMonths,status:a.status,updatedAt:a.updatedAt||null,price:a.price||null,policy:a.policy||null,termsVersion:a.termsVersion||null})).digest("hex");
+export function accountStatementRevision(s:ControlState,id:string){
+ const account=s.servicing?.accounts.find(ac=>ac.applicationId===id);if(!account)throw new Error("Loan account unavailable.");
+ return createHash("sha256").update(JSON.stringify({account,transactions:s.servicing!.transactions.filter(t=>t.applicationId===id&&t.status==="posted").map(t=>t.id),...(account.lateInterest?{lateInterestDue:lateInterestDue(account)}:{})})).digest("hex");
+}
 export function safeVerification(s:ControlState,token:string){
  if(!/^[a-f0-9]{48}$/.test(token))return null;const d=cases(s).issued.find(d=>d.token===token);if(!d)return null;const a=s.applications.find(a=>a.id===d.applicationId);
  const receipt=d.kind==="receipt"?s.servicing?.transactions.find(t=>t.id===d.transactionId&&t.status==="posted"&&t.applicationId===d.applicationId):undefined;
  const confirmed=!!receipt;
  const plan=d.planId?s.servicing?.plans.find(p=>p.id===d.planId&&p.status!=="cancelled"):undefined;
  const account=s.servicing?.accounts.find(ac=>ac.applicationId===d.applicationId);
- const statementCurrent=d.kind==="statement"&&account&&createHash("sha256").update(JSON.stringify({account,transactions:s.servicing!.transactions.filter(t=>t.applicationId===d.applicationId&&t.status==="posted").map(t=>t.id)})).digest("hex")===d.revision;
+ const statementCurrent=d.kind==="statement"&&account&&accountStatementRevision(s,d.applicationId)===d.revision;
  const current=d.kind==="receipt"?confirmed:d.kind==="statement"?statementCurrent:a&&revisionOf(a)===d.revision&&(!d.planId||!!plan);
  return {id:d.id,kind:d.kind,issuedAt:d.issuedAt,sha256:d.sha256,termsVersion:d.termsVersion,status:receipt?.reversedByTransactionId?"Reversed transaction - check with Blue Spark":current?"Current record":"Earlier revision - check with Blue Spark"};
 }
