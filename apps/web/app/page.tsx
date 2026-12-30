@@ -53,7 +53,7 @@ export default async function Home(){
      <div className="bl-hero-return"><span className="bl-hero-return-icon"><Smartphone size={21}/></span><div><strong>Already a Blue Spark customer?</strong><a href={customerLogin}>Access your account <ArrowRight size={14}/></a></div></div>
     </div>
     <figure className="bl-hero-figure">
-     <div className="bl-hero-image"><Image src="/images/enterprise-team.webp" alt="Two professional businesswomen holding laptops" fill priority sizes="(max-width: 800px) 100vw, 48vw" className="bl-photo"/><div className="bl-photo-label"><span className="bl-photo-signal"/><span>Business &amp; enterprise<br/><strong>Ready for what’s next.</strong></span></div></div>
+     <div className="bl-hero-image"><Image src="/images/enterprise-team.webp" alt="Two professional businesswomen holding laptops" fill priority sizes="(max-width: 800px) 100vw, 48vw" className="bl-photo"/><a className="bl-photo-label" href={loanHelp}><span className="bl-photo-signal"/><span>Business &amp; enterprise<br/><strong>Explore loan services</strong></span><ArrowUpRight size={22}/></a></div>
      <Credit href="https://www.pexels.com/photo/confident-african-businesswomen-collaborating-in-lagos-office-30690402/" author="Ninthgrid" description="Enterprise photography, Lagos"/>
     </figure>
    </div>
@@ -76,7 +76,7 @@ export default async function Home(){
   </div></section>
   <section className="bl-access bl-section"><div className="bl-wrap"><div className="bl-access-panel">
    <div className="bl-access-intro"><span className="bl-access-device"><Smartphone size={33} strokeWidth={1.7}/></span><h2>Your account.<br/>Right at your fingertips.</h2><p>Access your Blue Spark account on your phone, wherever you are.</p><a href={customerLogin} className="bl-btn bl-btn-gold">Open customer portal <ArrowUpRight size={18}/></a></div>
-   <div className="bl-access-options">
+   <figure className="bl-access-photo"><div><Image src="/images/mobile-account.webp" alt="A woman smiling while checking her mobile phone" fill sizes="(max-width: 760px) 100vw, 28vw" className="bl-photo"/></div><Credit href="https://www.pexels.com/photo/portrait-of-a-happy-woman-in-lagos-using-smartphone-30689110/" author="Ninthgrid" description="Mobile account photography, Lagos"/></figure><div className="bl-access-options">
     <a href={customerLogin+"?journey=activate"}><span><strong>First time signing in?</strong><small>Verify your registered number and create your PIN.</small></span><ArrowUpRight size={20}/></a>
     <a href={customerLogin}><span><strong>Returning customer</strong><small>Sign in with your mobile number and PIN.</small></span><ArrowUpRight size={20}/></a>
     <a href="/company/help?topic=access"><span><strong>Need help accessing your account?</strong><small>Get support for verification and forgotten PINs.</small></span><ArrowUpRight size={20}/></a>

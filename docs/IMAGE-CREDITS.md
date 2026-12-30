@@ -11,8 +11,8 @@ Both derivatives remain available under CC BY-SA 4.0. The images illustrate Ghan
 
 ## Coordinated brand redesign (30 December 2026)
 The previous market/shop and weaving hero photos have been retired from the homepage and authentication screens. Current images are commercially usable real photographs under the [Pexels License](https://www.pexels.com/license/):
-- [Confident African Businesswomen Collaborating in Lagos Office](https://www.pexels.com/photo/confident-african-businesswomen-collaborating-in-lagos-office-30690402/) — Ninthgrid; `enterprise-team.webp` (homepage and staff access).
-- [Portrait of a Happy Woman in Lagos Using Smartphone](https://www.pexels.com/photo/portrait-of-a-happy-woman-in-lagos-using-smartphone-30689110/) — Ninthgrid; `mobile-account.webp` (customer sign-in).
-- [A Woman Typing while Looking at Boxes](https://www.pexels.com/photo/a-woman-typing-while-looking-at-boxes-7552726/) — Hanna Pad; `enterprise-work.webp` (homepage process section).
+- [Confident African Businesswomen Collaborating in Lagos Office](https://www.pexels.com/photo/confident-african-businesswomen-collaborating-in-lagos-office-30690402/) — Ninthgrid; `enterprise-team.webp` (homepage hero).
+- [Portrait of a Happy Woman in Lagos Using Smartphone](https://www.pexels.com/photo/portrait-of-a-happy-woman-in-lagos-using-smartphone-30689110/) — Ninthgrid; `mobile-account.webp` (customer sign-in and homepage account access).
+- [A Woman Typing while Looking at Boxes](https://www.pexels.com/photo/a-woman-typing-while-looking-at-boxes-7552726/) — Hanna Pad; `enterprise-work.webp` (homepage process section and staff sign-in).
 
 The licensed stock photographs are illustrations, not Blue Spark clients or staff, and do not depict or imply actual loan outcomes or endorsements. Their real location is clearly credited where known. WebP resizing is for mobile performance.
