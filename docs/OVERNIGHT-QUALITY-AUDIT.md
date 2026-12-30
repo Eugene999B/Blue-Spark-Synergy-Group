@@ -14,6 +14,8 @@ Public website, staff and customer portals, institution permissions, loan origin
 - Hide synthetic branches and ledger accounts from real staff invitation/assignment or manual journal selectors. Synthetic reporting records remain visible and explicitly labelled.
 - Fail safely rather than silently replacing a damaged local test record. Add no-sniff headers and no-referrer for non-indexable portal routes.
 - Run theme and search-policy regression tests in CI in addition to control tests and route security verification.
+- Mobile visual review found that the homepage photograph could be blank during responsive image loading. Serve the existing pre-compressed, locally hosted WebP photography directly rather than depending on an additional on-demand optimizer request. Preserve its existing credits and design.
+- Dependency audit flagged Next.js’s transitive PostCSS 8.4.31. Pinned patched PostCSS 8.5.35 (same major), synchronized the lockfile, used reproducible npm ci installs, and added a high-severity production dependency audit to CI. The repeat npm audit reported zero known production dependency vulnerabilities.
 
 ## Verification
 - Production build and TypeScript check passed.

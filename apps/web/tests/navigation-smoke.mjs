@@ -5,6 +5,12 @@ const readState=async cookie=>{const r=await request("/api/control/state",undefi
 for (const path of ["/","/company/help","/company/security","/settings","/operations","/customer/login","/staff/invitation","/staff/recovery","/staff/reset-password"]) {
  const r=await request(path);assert.equal(r.status,200,path);assert.equal(r.headers.get("x-frame-options"),"DENY");
 }
+const home=await request("/");
+const html=await home.text();
+for(const path of ["/images/enterprise-team.webp","/images/enterprise-work.webp","/images/mobile-account.webp"]){
+ assert.ok(html.includes('src="'+path+'"'),path+" should load directly from its pre-compressed local asset");
+ const r=await request(path);assert.equal(r.status,200,path);assert.match(r.headers.get("content-type")||"",/image\/webp/);assert.ok((await r.arrayBuffer()).byteLength>1000,path+" should contain image data");
+}
 assert.equal((await request("/api/exports")).status,404);
 for(const path of ["/api/quote","/api/schedule","/api/penalty","/api/servicing"])assert.equal((await request(path,{})).status,404,path);
 assert.equal((await request("/api/company-profile")).status,404);
