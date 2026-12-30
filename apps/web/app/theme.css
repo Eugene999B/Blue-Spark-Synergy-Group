@@ -30,3 +30,9 @@ html[data-bs-theme="light"] .bs-workspace .bs-side .bs-signout{border-top-color:
 html[data-bs-theme="light"] .bs-workspace .bs-mobile-head .bs-icon-button{background:#f3f6fb;color:#1558a5;border-color:#dce3eb}
 html[data-bs-theme="dark"] .public-contact-section .public-button{background:#e9c26f;border-color:#e9c26f;color:#142d49!important}
 html[data-bs-theme="dark"] .public-contact-section .public-button:hover{background:#f7d893}
+/* The mobile close control must remain above the drawer and backdrop. */
+@media(max-width:900px){
+ .bs-workspace:not(.cp-portal) .bs-mobile-head{position:sticky;top:0;z-index:60;min-height:52px}
+ .bs-workspace:not(.cp-portal) .bs-side{top:52px;height:calc(100dvh - 52px);z-index:55}
+ .bs-workspace:not(.cp-portal) button.bs-backdrop{inset:52px 0 0;z-index:54}
+}
