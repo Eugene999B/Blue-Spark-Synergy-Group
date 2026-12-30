@@ -1,6 +1,6 @@
 import {NextRequest,NextResponse} from "next/server";
 import {STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "./lib/portal-origins";
-import {indexablePage,searchPaths,sitemapXml} from "./lib/search-policy";
+import {COMPANY_SEARCH_IMAGES,indexablePage,searchPaths,sitemapXml} from "./lib/search-policy";
 const origins={staff:STAFF_ORIGIN,customer:CUSTOMER_ORIGIN,company:COMPANY_ORIGIN};
 type Portal=keyof typeof origins;
 const services:Record<string,Portal>={"blue-spark-staff":"staff","blue-spark-customer":"customer","blue-spark-web":"company"};
@@ -37,7 +37,7 @@ export function middleware(req:NextRequest){
  }
  if(path==="/sitemap.xml"){
   if(!officialOrigin||!publicPaths.length)return locked(new NextResponse("Not found",{status:404}));
-  return new NextResponse(sitemapXml(officialOrigin,publicPaths),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"no-store"}});
+  return new NextResponse(sitemapXml(officialOrigin,publicPaths,portal==="company"?COMPANY_SEARCH_IMAGES:undefined),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"no-store"}});
  }
  const target:Portal=path.startsWith("/customer/")||path==="/customer"?"customer":path==="/"||path.startsWith("/company/")?"company":"staff";
  if(path==="/api/company-profile")return portal&&portal!=="staff"?locked(new NextResponse("Not found",{status:404})):locked(NextResponse.next());
