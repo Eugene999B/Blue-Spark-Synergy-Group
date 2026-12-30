@@ -25,6 +25,12 @@ export function middleware(req:NextRequest){
  const officialOrigin=portal?origins[portal]:undefined;
  const officialHost=officialOrigin?new URL(officialOrigin).hostname:undefined;
  const publicPaths=searchPaths(portal,host,officialHost);
+ // A Google Search Console HTML verification file is public only on its configured official portal.
+ if(/^\/google[a-f0-9]{8,64}\.html$/.test(path)){
+  const filename=process.env.GOOGLE_SITE_VERIFICATION_FILE?.trim();
+  if(!publicPaths.length||path!=="/"+filename||(req.method!=="GET"&&req.method!=="HEAD"))return locked(new NextResponse("Not found",{status:404}));
+  return new NextResponse(req.method==="HEAD"?null:"google-site-verification: "+filename,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex"}});
+ }
  // Crawlers must be able to see the noindex header on private pages; don't blanket-disallow them.
  if(path==="/robots.txt"){
   return new NextResponse("User-agent: *\nAllow: /\n"+(publicPaths.length?"Sitemap: "+officialOrigin+"/sitemap.xml\n":""),{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"}});
