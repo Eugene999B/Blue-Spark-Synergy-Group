@@ -51,3 +51,7 @@ Do not set any of these:
 ## 5. Reply with only this
 
 Reply with the deploy commit, whether the four checks loaded, and whether the two staff variables exist. Reply "set" or "missing". Never reply with the values.
+
+## Temporary homepage maintenance (30 December 2026)
+The company root URL (including the original Railway company URL) returns HTTP 503 with a short maintenance notice and no caching. All staff/customer routes and public support remain operational. The homepage design is preserved in source; local fixture previews are unaffected.
+To reopen the public homepage, set the non-secret environment variable `BLUE_SPARK_HOMEPAGE_MAINTENANCE=false` on **blue-spark-web** and deploy, then verify the company root returns HTTP 200. Setting it to `true` (or removing the override during this maintenance period) restores the temporary gate.

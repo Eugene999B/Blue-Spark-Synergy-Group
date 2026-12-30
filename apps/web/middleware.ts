@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from "next/server";
+import {homepageUnavailable,homepageMaintenanceHeaders,homepageMaintenanceHtml} from "./lib/public-maintenance";
 import {STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN} from "./lib/portal-origins";
 import {COMPANY_SEARCH_IMAGES,indexablePage,searchPaths,sitemapXml} from "./lib/search-policy";
 const origins={staff:STAFF_ORIGIN,customer:CUSTOMER_ORIGIN,company:COMPANY_ORIGIN};
@@ -22,6 +23,10 @@ export function middleware(req:NextRequest){
  // Fixtures are available only in isolated local CI, never on a known service or domain.
  const fixture=!service&&!portal&&["127.0.0.1","localhost"].includes(host)&&process.env.BLUE_SPARK_FIXTURE_TESTS==="true";
  if(fixture)return locked(NextResponse.next());
+ // A temporary 503 prevents access to the homepage without interrupting staff, customers, or help.
+ if(homepageUnavailable(portal,path,process.env.BLUE_SPARK_HOMEPAGE_MAINTENANCE)){
+  return new NextResponse(req.method==="HEAD"?null:homepageMaintenanceHtml,{status:503,headers:homepageMaintenanceHeaders});
+ }
  const officialOrigin=portal?origins[portal]:undefined;
  const officialHost=officialOrigin?new URL(officialOrigin).hostname:undefined;
  const publicPaths=searchPaths(portal,host,officialHost);

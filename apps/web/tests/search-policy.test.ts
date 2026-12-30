@@ -1,4 +1,5 @@
 import test from "node:test";
+import {homepageUnavailable,homepageMaintenanceHeaders,homepageMaintenanceHtml} from "../lib/public-maintenance.ts";
 import assert from "node:assert/strict";
 import {COMPANY_SEARCH_IMAGES,indexablePage,searchPaths,sitemapXml} from "../lib/search-policy.ts";
 const company="bluesparksynergygroup.com",customer="customer.bluesparksynergygroup.com",staff="staff.bluesparksynergygroup.com";
@@ -28,4 +29,16 @@ test("public home sitemap includes only the intended public brand and photograph
  assert.ok(!xml.includes("/api/"));
  const customerXml=sitemapXml("https://"+customer,searchPaths("customer",customer,customer),COMPANY_SEARCH_IMAGES);
  assert.ok(!customerXml.includes("<image:loc>"));
+});
+
+
+test("temporary homepage maintenance is reversible and isolated from all other routes",()=>{
+ assert.equal(homepageUnavailable("company","/",undefined),true);
+ assert.equal(homepageUnavailable("company","/","true"),true);
+ assert.equal(homepageUnavailable("company","/","false"),false);
+ for(const path of ["/company/help","/company/security","/robots.txt","/sitemap.xml","/api/public-support","/customer/login","/settings"])assert.equal(homepageUnavailable("company",path,undefined),false,path);
+ for(const portal of ["staff","customer",undefined])assert.equal(homepageUnavailable(portal,"/",undefined),false);
+ assert.equal(homepageMaintenanceHeaders["Cache-Control"],"no-store");
+ assert.equal(homepageMaintenanceHeaders["Retry-After"],"3600");
+ assert.ok(homepageMaintenanceHtml.includes("Website temporarily unavailable"));
 });
