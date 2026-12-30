@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState,type FormEvent} from "react";
 import {ArrowRight,ArrowLeft,LockKeyhole,Eye,EyeOff,Home,Wallet,MessageCircle,UserRound,ShieldCheck,ChevronRight,CheckCircle2,FileText,LogOut} from "lucide-react";
+import AuthFrame from "../../../components/auth-frame";
 import {COMPANY_ORIGIN} from "../../../lib/portal-origins";
 import {exactPesewas} from "../../../lib/control/loan-metrics";
 import type {customerView} from "../../../lib/control/customer-portal";
@@ -21,10 +22,8 @@ export default function CustomerApp(){
  const perform=async(action:string,body:Record<string,unknown>={},after?:(d:any)=>void)=>{setBusy(true);setError("");setNotice("");try{const data=await api(action,body);if(data.viewer)setViewer(data.viewer);after?.(data);}catch(e){setError(e instanceof Error?e.message:"Request failed.");}finally{setBusy(false);}};
  const start=(next:"activate"|"reset")=>{setIntent(next);setMode("phone");setError("");setCode("");setPin("");setConfirmPin("");setProof("");};
  const submit=(e:FormEvent)=>{e.preventDefault();if(mode==="login")perform("login",{phone,pin},()=>{setPin("");refresh();});if(mode==="phone")perform("otp/start",{phone,intent},d=>{setChallenge(d.challengeId);setCode("");setMode("otp");});if(mode==="otp")perform("otp/verify",{challengeId,code},d=>{setProof(d.proof);setBranches(d.branches||[]);setNewAccount(d.mode==="new");if(d.mode==="sign_in"){setMode("login");setNotice("Your number is verified. Sign in using your PIN.");}else setMode(d.mode==="assistance"?"assistance":"setup");});if(mode==="setup")perform("pin/setup",{challengeId,proof,pin,confirmPin,name,branchId,consent},()=>{setPin("");setConfirmPin("");setProof("");refresh();});};
- if(!viewer)return <main className="bs-auth-page cp-auth"><div className="cp-auth-shell"><a href={COMPANY_ORIGIN} className="cp-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><span>Blue Spark<span>SYNERGY GROUP</span></span></a><div className="cp-auth-box">
- {mode!=="login"&&<button className="cp-back" onClick={()=>{setMode("login");setError("");}}><ArrowLeft size={16}/> Back</button>}
- <div className="cp-auth-icon"><LockKeyhole size={24}/></div><h1>{mode==="login"?"Welcome back":mode==="phone"?intent==="reset"?"Reset your PIN":"Get started":mode==="otp"?"Verify your number":mode==="setup"?"Create your PIN":"Confirm your identity"}</h1>
- <p>{mode==="login"?"Sign in to your Blue Spark account.":mode==="phone"?"Enter your Ghana mobile number.":mode==="otp"?"Enter the six-digit code sent to your mobile.":mode==="setup"?"Choose a secure six-digit PIN.":"Contact Blue Spark to complete identity verification before account activation."}</p>
+ if(!viewer)return <AuthFrame audience="customer" title={mode==="login"?"Customer sign in":mode==="phone"?intent==="reset"?"Reset your PIN":"Get started":mode==="otp"?"Verify your number":mode==="setup"?"Create your PIN":"Confirm your identity"} description={mode==="login"?"Enter your mobile number and six-digit PIN.":mode==="phone"?"Enter your Ghana mobile number.":mode==="otp"?"Enter the six-digit code sent to your mobile.":mode==="setup"?"Choose a secure six-digit PIN.":"Contact Blue Spark to complete identity verification before account activation."}>
+ {mode!=="login"&&<button className="auth-v4-back" onClick={()=>{setMode("login");setError("");}}><ArrowLeft size={16}/> Back to sign in</button>}
  {!loaded?<p role="status">Connecting securely…</p>:!ready&&<div className="cp-alert" role="status">Customer access is awaiting activation.</div>}
  {mode!=="assistance"&&<form onSubmit={submit} className="bs-auth-form">
  {(mode==="login"||mode==="phone")&&<label>Mobile number<div className="cp-phone"><span>GH</span><input required type="tel" inputMode="tel" autoComplete="tel" placeholder="05X XXX XXXX" value={phone} onChange={e=>setPhone(e.target.value)}/></div></label>}
@@ -40,7 +39,7 @@ export default function CustomerApp(){
  </form>}
  {mode==="login"&&<div className="cp-new">First time here? <button className="cp-text-button" onClick={()=>start("activate")}>Register or activate</button></div>}
  {mode==="assistance"&&<a className="st-primary" href={COMPANY_ORIGIN+"/company/help"}>Account help <ArrowRight size={16}/></a>}
- </div><footer><ShieldCheck size={15}/> Secure customer access <a href={COMPANY_ORIGIN+"/company/help"}>Help</a></footer></div></main>;
+ </AuthFrame>;
  const activeAccount=viewer.loanAccounts.find(a=>a.balance>0);
  const download=(id:string)=>perform("document/download",{id},d=>{if(typeof d.content!=="string"||typeof d.filename!=="string"||!/^BS-[A-F0-9]+\.pdf$/.test(d.filename))throw new Error("Invalid document.");const b=Uint8Array.from(atob(d.content),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:"application/pdf"}));const a=document.createElement("a");a.href=url;a.download=d.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
  const activeProduct=viewer.products.find(p=>p.id===productId),unread=viewer.messages.filter(m=>!m.readByCustomer).length;

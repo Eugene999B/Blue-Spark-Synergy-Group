@@ -19,11 +19,11 @@ test("sitemaps list only canonical anonymous public pages",()=>{
  assert.deepEqual(searchPaths("company","blue-spark-web-production.up.railway.app",company),[]);
 });
 
-test("public home sitemap includes only the intended public brand and illustration images",()=>{
+test("public home sitemap includes only the intended public brand and photograph images",()=>{
  const xml=sitemapXml("https://"+company,searchPaths("company",company,company),COMPANY_SEARCH_IMAGES);
  assert.ok(xml.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
  assert.equal((xml.match(/<image:loc>/g)||[]).length,3);
- for(const image of ["/logo-official.svg","/images/brand-logo.png","/images/blue-spark-business.webp"])assert.ok(xml.includes("<image:loc>https://"+company+image+"</image:loc>"));
+ for(const image of ["/logo-official.svg","/images/brand-logo.png","/images/nima-market.webp"])assert.ok(xml.includes("<image:loc>https://"+company+image+"</image:loc>"));
  assert.ok(!xml.includes("/staff/"));
  assert.ok(!xml.includes("/api/"));
  const customerXml=sitemapXml("https://"+customer,searchPaths("customer",customer,customer),COMPANY_SEARCH_IMAGES);

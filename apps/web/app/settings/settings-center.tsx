@@ -1,5 +1,6 @@
 "use client";
 import CustomerWorkspace from "./customer-workspace";
+import AuthFrame from "../../components/auth-frame";
 import { COMPANY_ORIGIN, CUSTOMER_ORIGIN } from "../../lib/portal-origins";
 import SmsCentre from "./sms-centre";
 import LoanAccounts from "./loan-accounts";
@@ -109,27 +110,26 @@ export default function SettingsCenter({initialTab}:{initialTab:string}){
 }
 function SetupGate({onDone}:{onDone:()=>Promise<unknown>}){
  const [form,setForm]=useState({name:"",phone:"",setupToken:"",password:"",confirm:""}),[busy,setBusy]=useState(false),[error,setError]=useState("");
- return <main className="bs-auth-page"><aside className="bs-auth-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><div><ShieldCheck size={32}/><h2>Institution setup</h2></div></aside><section className="bs-auth-content"><div className="bs-auth-panel"><h1>First administrator</h1><form className="bs-auth-form" onSubmit={async e=>{e.preventDefault();setError("");if(form.password!==form.confirm){setError("Passwords must match.");return;}setBusy(true);try{await call("setup",form);await onDone();}catch(e){setError(e instanceof Error?e.message:"Setup failed");}finally{setBusy(false);}}}>
+ return <AuthFrame audience="staff" title="First administrator" description="Complete your authorized institution setup."><form className="bs-auth-form" onSubmit={async e=>{e.preventDefault();setError("");if(form.password!==form.confirm){setError("Passwords must match.");return;}setBusy(true);try{await call("setup",form);await onDone();}catch(e){setError(e instanceof Error?e.message:"Setup failed");}finally{setBusy(false);}}}>
  {([["name","Full name","text"],["phone","Owner mobile number","tel"],["setupToken","One-time setup token","password"],["password","New password","password"],["confirm","Confirm password","password"]] as const).map(([key,label,type])=><label key={key}>{label}<input required type={type} autoComplete={key==="password"||key==="confirm"?"new-password":"off"} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}/></label>)}
- {error&&<p role="alert" className="calc-error">{error}</p>}<button className="st-primary" disabled={busy}>{busy?"Setting up…":"Create first administrator"}</button></form></div></section></main>;
+ {error&&<p role="alert" className="calc-error">{error}</p>}<button className="st-primary" disabled={busy}>{busy?"Setting up…":"Create first administrator"}</button></form></AuthFrame>;
 }
 function Gate({onDone,adminRecoveryAvailable}:{onDone:()=>Promise<unknown>;adminRecoveryAvailable:boolean}){
   const [form,setForm]=useState({phone:"",password:"",code:"",confirmPassword:""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [recovery,setRecovery]=useState(false);const [showPassword,setShowPassword]=useState(false);
   async function submit(event:FormEvent){event.preventDefault();setError("");setBusy(true);try{await call(recovery?"admin-recovery":"login",recovery?form:{phone:form.phone,password:form.password});await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}finally{setBusy(false);}}
-  return <main className="bs-auth-page bs-staff-login"><section className="bs-auth-content"><div className="bs-auth-panel"><a className="bs-login-brand" href={COMPANY_ORIGIN+"/"}><img src="/logo-official.svg" alt="Blue Spark Synergy Group"/><span>Blue Spark<small>SYNERGY GROUP</small></span></a><div className="bs-login-heading"><h1>{recovery?"Recover administrator access":"Staff sign in"}</h1><p>Access your Blue Spark workspace.</p></div><form className="bs-auth-form" onSubmit={submit}>
+  return <AuthFrame audience="staff" title={recovery?"Recover administrator access":"Staff sign in"} description={recovery?"Enter your one-time recovery code and choose a new password.":"Sign in with your mobile number and password."}><form className="bs-auth-form" onSubmit={submit}>
       <label>Mobile number<input required type="tel" inputMode="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} autoComplete="username" placeholder="05X XXX XXXX"/></label>
       {recovery&&<label>One-time recovery code<input required type="password" autoComplete="off" value={form.code} onChange={e=>setForm({...form,code:e.target.value})}/></label>}
       <label>{recovery?"New permanent password":"Password"}<div className="bs-password-field"><input required type={showPassword?"text":"password"} value={form.password} onChange={e=>setForm({...form,password:e.target.value})} autoComplete={recovery?"new-password":"current-password"}/><button type="button" aria-label={showPassword?"Hide password":"Show password"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>
       {recovery&&<label>Confirm new password<input required type="password" autoComplete="new-password" value={form.confirmPassword} onChange={e=>setForm({...form,confirmPassword:e.target.value})}/></label>}
       {!recovery&&<a className="bs-forgot" href="/staff/recovery">Forgot password?</a>}{error&&<p role="alert" className="calc-error">{error}</p>}
       <button type="submit" disabled={busy} className="st-primary">{busy?"Please wait…":recovery?"Reset password and sign in":"Sign in"}<ArrowRight size={18}/></button>
-    </form>{adminRecoveryAvailable&&<button className="bs-forgot" type="button" onClick={()=>{setRecovery(!recovery);setError("");setForm({...form,password:"",code:"",confirmPassword:""});}}>{recovery?"Back to sign in":"Use one-time administrator recovery code"}</button>}<footer className="bs-login-footer"><ShieldCheck size={16}/> Staff access only <a href={CUSTOMER_ORIGIN+"/"}>Customer portal</a></footer></div></section></main>;
+    </form>{adminRecoveryAvailable&&<button className="bs-forgot" type="button" onClick={()=>{setRecovery(!recovery);setError("");setForm({...form,password:"",code:"",confirmPassword:""});}}>{recovery?"Back to sign in":"Use one-time administrator recovery code"}</button>}</AuthFrame>;
 }
 function PasswordGate({onDone}:{onDone:()=>Promise<unknown>}){
   const [password,setPassword]=useState("");const [error,setError]=useState("");
-  return <main className="st-wrap"><form className="st-work" onSubmit={async event=>{event.preventDefault();try{await call("password",{password});await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}}}><h1>Replace the temporary password</h1>
-    <label className="field"><span>New password</span><input type="password" value={password} onChange={event=>setPassword(event.target.value)}/></label>
-    {error&&<p className="calc-error" role="alert">{error}</p>}<button className="st-primary" type="submit">Save password</button></form></main>;
+  return <AuthFrame audience="staff" title="Set a new password" description="Replace your temporary password before continuing."><form className="bs-auth-form" onSubmit={async event=>{event.preventDefault();try{await call("password",{password});await onDone();}catch(e){setError(e instanceof Error?e.message:"Request failed");}}}><label>New password<input type="password" required autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)}/></label>
+    {error&&<p className="calc-error" role="alert">{error}</p>}<button className="st-primary" type="submit">Save password</button></form></AuthFrame>;
 }
 function Overview({state,navigate}:{state:State;navigate:(tab:Tab)=>void}){
  const approved=state.products.filter(item=>item.status==="approved").length;
