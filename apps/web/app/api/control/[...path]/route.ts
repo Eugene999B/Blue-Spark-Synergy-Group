@@ -14,7 +14,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import {smsCentreView,createSmsCampaign,reserveSmsBatch,finishSmsBatch,actionSmsCampaign,saveSmsTemplate,deleteSmsTemplate} from "../../../../lib/control/sms-centre";
 import { staffSmsConfigured, customerSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
-import { assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
+import { validStaffAssignment, assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
 import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, existingCommitment, applicationProduct, canOriginate, servicingPolicyReady, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
 import { isIP } from "node:net";
@@ -207,7 +207,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
           await verifyPassword(String(body.password || ""), await dummyPasswordHash());
           return json({ error: "Sign-in failed." }, 400);
         }
-        try { assertCanSignIn(staff, Date.now()); } catch { await verifyPassword(String(body.password || ""), await dummyPasswordHash()); return json({error:"Sign-in failed."},400); }
+        try { if(!validStaffAssignment(state,staff))throw new Error("Invalid assignment");assertCanSignIn(staff, Date.now()); } catch { await verifyPassword(String(body.password || ""), await dummyPasswordHash()); return json({error:"Sign-in failed."},400); }
         if (!await verifyPassword(String(body.password || ""), staff.passwordHash)) {
           recordFailure(state, phone, Date.now());
           return json({ error: "Sign-in failed." }, 400);
@@ -348,12 +348,12 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         const policy=state.businessPolicies.find(p=>p.status==="approved");
         if(first!==undefined&&(!Number.isSafeInteger(first)||first<=0||!policy||first<policy.minPrincipalPesewas||first>policy.maxPrincipalPesewas))throw new Error("Initial loan limit must be within the approved business policy.");
         if(body.repeatPolicy!==undefined){const raw=body.repeatPolicy as Record<string,unknown>|null;if(raw===null){data.repeatLoanPolicy=undefined;}else{const limit=Number(raw.limitPesewas),count=Number(raw.minMaturedInstalments),percent=Number(raw.minOnTimePercent);if(!first||!policy||!Number.isSafeInteger(limit)||limit<first||limit>policy.maxPrincipalPesewas||!Number.isInteger(count)||count<1||count>120||!Number.isInteger(percent)||percent<1||percent>100)throw new Error("Set repeat limit within approved policy, minimum history and percentage.");data.repeatLoanPolicy={limitPesewas:limit,minMaturedInstalments:count,minOnTimePercent:percent,version:(data.repeatLoanPolicy?.version||0)+1,updatedAt:new Date().toISOString(),updatedBy:staff.id};}}
-        data.firstLoanLimitPesewas=first;data.enabled=body.enabled===true;data.allowNew=body.allowNew===true;record(state,staff.id,"portal.policy","Customer access settings updated");return json({ok:true});
+        data.firstLoanLimitPesewas=first;if(body.enabled!==true){data.sessions=[];data.challenges=[];}data.enabled=body.enabled===true;data.allowNew=body.allowNew===true;record(state,staff.id,"portal.policy","Customer access settings updated");return json({ok:true});
        }
        const c=scopedCustomer(state,staff,p,String(body.customerId||""));
        if(name==="portal/block"){
         if(staff.roleId!=="super"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
-        c.portalBlocked=body.blocked===true;data.sessions=data.sessions.filter(s=>s.customerId!==c.id);record(state,staff.id,"portal.access",c.portalBlocked?"Customer portal blocked":"Customer portal restored");return json({ok:true});
+        c.portalBlocked=body.blocked===true;data.sessions=data.sessions.filter(s=>s.customerId!==c.id);data.challenges=data.challenges.filter(ch=>ch.phone!==c.phone);record(state,staff.id,"portal.access",c.portalBlocked?"Customer portal blocked":"Customer portal restored");return json({ok:true});
        }
        if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")return json({error:"Customer processing is awaiting authorization."},403);
        if(name==="portal/confirm-phone"){if(!p.includes("customers.write"))throw new Error("Customer registration permission required.");confirmRegisteredPhone(state,c,staff.id,body.confirmed===true);return json({ok:true});}

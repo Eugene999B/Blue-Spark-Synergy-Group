@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import type { Staff, ControlState } from "./engine";
+import {validStaffAssignment,type Staff,type ControlState} from "./engine";
 
 const COOKIE = "__Host-bs-control";
 function key(): Buffer {
@@ -42,7 +42,7 @@ export async function sessionStaff(state: ControlState): Promise<Staff | null> {
   const session = await readSession();
   if (!session) return null;
   const staff = state.staff.find(s => s.id === session.staffId && s.status === "active");
-  return staff && sessionTag(staff) === session.tag ? staff : null;
+  return staff && validStaffAssignment(state,staff) && sessionTag(staff) === session.tag ? staff : null;
 }
 export function cookie(token: string, minutes: number) {
   return { name: COOKIE, value: token, options: { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/", maxAge: minutes * 60 } };

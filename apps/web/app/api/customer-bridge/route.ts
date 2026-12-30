@@ -1,5 +1,5 @@
 import {NextResponse} from "next/server";
-import {bridgeKey,validBridge} from "../../../lib/control/customer-bridge";
+import {bridgeKey,validBridge,boundedBody} from "../../../lib/control/customer-bridge";
 import {normalizePhone,assertProductPolicy,type ControlState} from "../../../lib/control/engine";
 import {locked,readControl,hashPassword,verifyPassword,dummyPasswordHash} from "../../../lib/control/store";
 import {customerSmsConfigured,sendCustomerOtp} from "../../../lib/control/staff-sms";
@@ -11,9 +11,10 @@ const sms=(state:ControlState)=>live(state)&&customerSmsConfigured()&&state.smsP
 const denied=()=>json({error:"Sign-in failed. Check your number and PIN."},401);
 export async function POST(req:Request){
  const key=bridgeKey();if(!key)return json({error:"Not found"},404);
- const raw=await req.text();if(raw.length>20000)return json({error:"Not found"},404);
- const nonce=req.headers.get("x-bs-nonce")||"";
- if(!validBridge(key,req.headers.get("x-bs-time")||"",nonce,raw,req.headers.get("x-bs-signature")||""))return json({error:"Not found"},404);
+ const nonce=req.headers.get("x-bs-nonce")||"",at=req.headers.get("x-bs-time")||"",signature=req.headers.get("x-bs-signature")||"";
+ if(!/^\d{13}$/.test(at)||Math.abs(Date.now()-Number(at))>30000||!/^\w{32,64}$/.test(nonce)||!(/^[a-f0-9]{64}$/.test(signature)))return json({error:"Not found"},404);
+ const raw=await boundedBody(req,20000);if(raw===null)return json({error:"Not found"},404);
+ if(!validBridge(key,at,nonce,raw,signature))return json({error:"Not found"},404);
  try{
   const {input,session,source}=JSON.parse(raw) as {input:Record<string,unknown>;session:string;source:string};const action=String(input.action||"");
   if(action==="status")return readControl(state=>json({available:live(state),smsAvailable:sms(state),selfRegistration:live(state)&&portal(state).allowNew}));

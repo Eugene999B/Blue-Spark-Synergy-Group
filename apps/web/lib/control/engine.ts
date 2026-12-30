@@ -166,8 +166,15 @@ function actorOf(state: ControlState, actorId: string): Staff {
   if (!actor || actor.status !== "active") throw new Error("Your account cannot perform this action.");
   return actor;
 }
+export function validStaffAssignment(state:ControlState,staff:Staff):boolean{
+  const role=state.roles.find(r=>r.id===staff.roleId);
+  return !!role&&staff.status==="active"&&(staff.branchId===null)===role.permissions.includes("scope.all")&&(staff.branchId===null||state.branches.some(b=>b.id===staff.branchId&&b.active));
+}
 export function permissionsOf(state: ControlState, staff: Staff): Permission[] {
-  return state.roles.find(r => r.id === staff.roleId)?.permissions ?? [];
+  // A stale assignment must never turn a branch-limited role into institution-wide authority.
+  if(!validStaffAssignment(state,staff))return [];
+  const p=state.roles.find(r=>r.id===staff.roleId)!.permissions;
+  return p.filter(permission=>(permission!=="roles.write"||staff.roleId==="super")&&(staff.branchId===null||!["organization.write","security.write","branches.write","products.approve","lending.head_office","reports.all"].includes(permission)));
 }
 function requirePermission(state: ControlState, actorId: string, permission: Permission): Staff {
   const actor = actorOf(state, actorId);
@@ -175,8 +182,9 @@ function requirePermission(state: ControlState, actorId: string, permission: Per
   return actor;
 }
 function branchOk(state: ControlState, actor: Staff, branchId: string | null, needsAll: boolean): void {
-  if (needsAll && actor.branchId) throw new Error("This action is limited to an all-branch role.");
-  if (!needsAll && actor.branchId && actor.branchId !== branchId) throw new Error("You can only manage your own branch.");
+  const all=actor.branchId===null&&permissionsOf(state,actor).includes("scope.all");
+  if(needsAll&&!all)throw new Error("This action is limited to an all-branch role.");
+  if(!all&&(actor.branchId===null||actor.branchId!==branchId))throw new Error("You can only manage your own branch.");
 }
 
 export function addFirstAdministrator(state: ControlState, input: { name: string; phone: string; password: string }, passwordHash: string): Staff {
@@ -208,12 +216,14 @@ export function setBranchActive(state: ControlState, actorId: string, branchId: 
   const branch = state.branches.find(b => b.id === branchId);
   if (!branch) throw new Error("Branch not found.");
   if (!active && state.staff.some(s => s.branchId === branchId && s.status === "active")) throw new Error("Move active staff before closing this branch.");
+  if(!active&&(state.customers.some(c=>c.branchId===branchId&&c.active)||state.applications.some(a=>a.branchId===branchId&&["draft","submitted","recommended","approved"].includes(a.status)&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&totalDue(ac)===0&&ac.collateralHeldPesewas===ac.collateralReturnedPesewas))||state.servicing?.transactions.some(t=>t.branchId===branchId&&t.status==="pending")||state.journalDrafts?.some(j=>j.branchId===branchId&&["pending","reviewed"].includes(j.status))||state.publicSupport?.some(t=>t.branchId===branchId&&t.status!=="resolved")))throw new Error("Resolve active customers, loans, unconfirmed transactions, journals and support enquiries before closing this branch.");
   branch.active = active;
   audit(state, actorId, active ? "branch.reopen" : "branch.close", branch.code);
 }
 
 export function createRole(state: ControlState, actorId: string, input: { name: string; description: string; permissions: Permission[] }): Role {
   const actor = requirePermission(state, actorId, "roles.write");
+  if(actor.roleId!=="super"||actor.branchId!==null)throw new Error("Only a Super Administrator can configure roles.");
   const held = new Set(permissionsOf(state, actor));
   const name = input.name.trim();
   if (name.length < 3 || name.length > 60) throw new Error("Role name must be 3–60 characters.");
@@ -229,6 +239,7 @@ export function createRole(state: ControlState, actorId: string, input: { name: 
 }
 export function updateRole(state: ControlState, actorId: string, roleId: string, permissions: Permission[]): void {
   const actor = requirePermission(state, actorId, "roles.write");
+  if(actor.roleId!=="super"||actor.branchId!==null)throw new Error("Only a Super Administrator can configure roles.");
   const target = state.roles.find(r => r.id === roleId);
   if (!target) throw new Error("Role not found.");
   if (target.system) throw new Error("Built-in roles stay fixed so duties cannot be silently widened.");
@@ -236,7 +247,12 @@ export function updateRole(state: ControlState, actorId: string, roleId: string,
   const next = uniquePermissions(permissions);
   if(next.includes("lending.originate")&&(next.includes("lending.branch_review")||next.includes("lending.head_office")))throw new Error("Originators cannot approve applications.");
   if (next.includes("staff.grant_admin") || next.some(p => !held.has(p))) throw new Error("That permission set is not allowed.");
+  if(next.includes("scope.all")!==target.permissions.includes("scope.all")&&(
+    state.staff.some(s=>s.roleId===roleId)||state.invites.some(i=>i.roleId===roleId&&["sent","sending"].includes(inviteStatus(i,Date.now())))
+  ))throw new Error("Reassign staff and revoke outstanding invitations before changing this role’s branch scope.");
   target.permissions = next;
+  // Reauthentication is necessary when a permission set changes.
+  for(const staff of state.staff.filter(s=>s.roleId===roleId))staff.sessionVersion=crypto.randomUUID();
   audit(state, actorId, "role.update", target.name);
 }
 
@@ -554,7 +570,9 @@ export function setCustomerActive(state:ControlState,actorId:string,id:string,ac
   const actor=requirePermission(state,actorId,"customers.write");const customer=state.customers.find(c=>c.id===id);if(!customer)throw new Error("Customer not found.");branchOk(state,actor,customer.branchId,false);
   if(!active&&state.applications.some(a=>a.customerId===id&&["submitted","recommended","approved"].includes(a.status)&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&totalDue(ac)===0&&ac.collateralReturnedPesewas===ac.collateralHeldPesewas)))throw new Error("Resolve pending applications, loan balances and held collateral first.");
   if(active&&state.customers.some(c=>c.id!==id&&c.active&&c.phone===customer.phone))throw new Error("Another active customer uses this phone.");
-  customer.active=active;audit(state,actorId,"customer.status",active?"Activated":"Deactivated");
+  customer.active=active;
+  if(!active&&state.customerPortal){state.customerPortal.sessions=state.customerPortal.sessions.filter(s=>s.customerId!==id);state.customerPortal.challenges=state.customerPortal.challenges.filter(c=>c.phone!==customer.phone);}
+  audit(state,actorId,"customer.status",active?"Activated":"Deactivated");
 }
 export function recordIdentityReview(state:ControlState,actorId:string,id:string,reference:string){
   const actor=actorOf(state,actorId);if(!permissionsOf(state,actor).some(p=>["customers.write","lending.branch_review","lending.head_office"].includes(p)))throw new Error("Independent evidence reviewer permission required.");const customer=state.customers.find(c=>c.id===id&&c.active);if(!customer)throw new Error("Customer not found.");branchOk(state,actor,customer.branchId,false);

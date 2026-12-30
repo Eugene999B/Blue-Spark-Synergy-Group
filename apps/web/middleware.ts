@@ -13,7 +13,7 @@ const hosts:Record<string,Portal>={
  "blue-spark-customer-production.up.railway.app":"customer",
  "blue-spark-web-production.up.railway.app":"company",
 };
-function locked(response:NextResponse){response.headers.set("Cache-Control","no-store");response.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");return response;}
+function locked(response:NextResponse){response.headers.set("Cache-Control","no-store");response.headers.set("Referrer-Policy","no-referrer");response.headers.set("X-Robots-Tag","noindex, nofollow, noarchive");return response;}
 const publicApi=new Set(["/api/quote","/api/schedule","/api/penalty","/api/servicing"]);
 const legacyStaff=["/staff/demo"];
 export function middleware(req:NextRequest){

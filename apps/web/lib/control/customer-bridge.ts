@@ -8,3 +8,13 @@ export function validBridge(key:Buffer,at:string,nonce:string,body:string,signat
  return timingSafeEqual(Buffer.from(signature,"hex"),Buffer.from(bridgeSignature(key,at,nonce,body),"hex"));
 }
 export function bridgeEnvelope(key:Buffer,body:string){const at=String(Date.now()),nonce=randomBytes(24).toString("hex");return {"x-bs-time":at,"x-bs-nonce":nonce,"x-bs-signature":bridgeSignature(key,at,nonce,body)};}
+
+/** Bound bytes while streaming: Content-Length alone is not a security boundary. */
+export async function boundedBody(request:Request,maxBytes:number):Promise<string|null>{
+ const length=request.headers.get("content-length");
+ if(length&&Number(length)>maxBytes)return null;
+ const reader=request.body?.getReader();if(!reader)return null;
+ const chunks:Uint8Array[]=[];let size=0;
+ try{for(;;){const result=await reader.read();if(result.done)break;size+=result.value.byteLength;if(size>maxBytes){await reader.cancel();return null;}chunks.push(result.value);}
+ return Buffer.concat(chunks).toString("utf8");}finally{reader.releaseLock();}
+}

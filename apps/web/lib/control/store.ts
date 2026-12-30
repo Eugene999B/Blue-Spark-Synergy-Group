@@ -47,8 +47,9 @@ export function dummyPasswordHash(): Promise<string> {
 async function load(): Promise<ControlState> {
   try {
     return normalize(JSON.parse(await readFile(FILE, "utf8")) as ControlState);
-  } catch {
-    return emptyState();
+  } catch (error) {
+    if((error as NodeJS.ErrnoException).code==="ENOENT")return emptyState();
+    throw new Error("Local institution record could not be read; it has not been overwritten.",{cause:error});
   }
 }
 async function save(state: ControlState): Promise<void> {

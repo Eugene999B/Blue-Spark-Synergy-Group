@@ -23,6 +23,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run test:control
+      - run: npm run test:theme
+      - run: npm run test:seo
       - run: npm run build
       - name: Verify live route security and isolated administrator activation
         run: |

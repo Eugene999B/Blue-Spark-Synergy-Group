@@ -120,3 +120,19 @@ test("late calculation keeps exact fractional carry and stops charging principal
  assert.throws(()=>allocatePayment(ac,200000,true,"2025-02-23"),/exceeds/);
  assert.throws(()=>lateInterestDue(ac,"2025-02-12"),/before/);
 });
+
+test("settled loan corrections cannot reopen a deactivated customer or closed branch",()=>{
+ const {s,maker,reviewer,rp,mp,tx,data,a}=fixture();
+ const post=(t:ReturnType<typeof tx>)=>reviewTransaction(s,reviewer,rp,t.id,true,"",true);
+ post(tx("release",94000,"ACTIVE-REL"));const payment=tx("payment",120000,"ACTIVE-PAY");post(payment);
+ data.evidence.push({id:"active-correction",customerId:"c",applicationId:a.id,kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});
+ const input={id:a.id,kind:"reversal" as const,amountPesewas:payment.amountPesewas,date:today,method:"bank" as const,reference:"ACTIVE-CORRECT",evidenceId:"active-correction",reversesId:payment.id,correctionReason:"Approved external correction",attested:true};
+ s.customers[0].active=false;
+ assert.throws(()=>createTransaction(s,maker,[...mp,"lending.reverse"],input),/Restore the customer/);
+ s.customers[0].active=true;
+ const reversal=createTransaction(s,maker,[...mp,"lending.reverse"],input);
+ s.customers[0].active=false;
+ assert.throws(()=>post(reversal),/Restore the customer/);
+ assert.equal(reversal.status,"pending");assert.equal(outstanding(s.servicing!.accounts[0]),0);
+ s.customers[0].active=true;post(reversal);assert.equal(outstanding(s.servicing!.accounts[0]),120000);
+});
