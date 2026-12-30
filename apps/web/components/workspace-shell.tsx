@@ -1,7 +1,8 @@
 "use client";
+import ThemeToggle from "./theme-toggle";
 import {useState,type ReactNode} from "react";
 import {LayoutDashboard,FileText,Users,ClipboardCheck,ChartNoAxesCombined,BookOpen,Download,MessageSquare,Settings,ShieldCheck,Building2,Wallet,LockKeyhole,Menu,X,LogOut,ChevronRight,SlidersHorizontal,FolderOpen,UserRoundCog} from "lucide-react";
-type Viewer={name:string;roleId:string;permissions:readonly string[]};
+type Viewer={testDataPresent?:boolean;name:string;roleId:string;permissions:readonly string[]};
 type Item={id:string;label:string;href:string;icon:typeof Settings;when:boolean};
 export function WorkspaceShell({viewer,roleName,title,active,children,onLogout}:{viewer:Viewer;roleName?:string;title:string;active:string;children:ReactNode;onLogout:()=>void}){
  const [open,setOpen]=useState(false);
@@ -25,7 +26,7 @@ export function WorkspaceShell({viewer,roleName,title,active,children,onLogout}:
      <nav aria-label="Workspace navigation">{groups.map(g=>g.items.some(x=>x.when)&&<div className="bs-nav-group" key={g.title}><span className="bs-nav-label">{g.title}</span>{g.items.filter(x=>x.when).map(({id,label,href,icon:Icon})=><a key={id} className={active===id||id==="settings"&&settings?"bs-nav-current":""} aria-current={active===id||id==="settings"&&settings?"page":undefined} href={href}><Icon size={19}/><span>{label}</span></a>)}</div>)}</nav>
      <button className="bs-signout" onClick={onLogout}><LogOut size={19}/> Sign out</button>
    </aside>
-   <div className="bs-work-main"><header className="bs-top"><div className="bs-title"><h1>{title}</h1></div><a className="bs-account" href="/settings?tab=account" aria-label="My account"><span className="bs-avatar">{initials}</span><div>{viewer.name}<small>{roleName||"Staff"}</small></div></a></header><div className="bs-content">{children}</div></div>
+   <div className="bs-work-main"><header className="bs-top"><div className="bs-title"><h1>{title}</h1></div><div className="bs-header-tools"><ThemeToggle/><a className="bs-account" href="/settings?tab=account" aria-label="My account"><span className="bs-avatar">{initials}</span><div>{viewer.name}<small>{roleName||"Staff"}</small></div></a></div></header><div className="bs-content">{viewer.testDataPresent&&<div className="bs-test-notice" role="status"><ShieldCheck size={18}/><span>Pre-launch testing · Reports include fictional TEST records. No actual funds or messages were transferred.</span></div>}{children}</div></div>
    <nav className="bs-bottom" aria-label="Quick navigation">{primary.map(({id,label,href,icon:Icon})=><a href={href} key={id} aria-current={active===id?"page":undefined}><Icon size={21}/><span>{id==="applications"?"Loans":id==="finance"?"Reports":label}</span></a>)}<button onClick={()=>setOpen(!open)} aria-expanded={open}><Menu size={21}/><span>Menu</span></button></nav>
  </main>;
 }

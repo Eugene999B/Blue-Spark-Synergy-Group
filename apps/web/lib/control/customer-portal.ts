@@ -62,7 +62,7 @@ export function accountSetup(state:ControlState,challenge:Challenge,pinHash:stri
  }else{
   if(challenge.intent!=="activate"||!data.allowNew)throw new Error("New registration is not available.");
   const name=details.name.trim().replace(/\s+/g," ");if(name.length<3||name.length>80||!details.consent)throw new Error("Enter your name and accept the privacy notice.");
-  if(!state.branches.some(b=>b.id===details.branchId&&b.active))throw new Error("Choose an active branch.");
+  if(!state.branches.some(b=>b.id===details.branchId&&b.active&&!b.id.startsWith("bs-test-v1-")))throw new Error("Choose an active branch.");
   customer={id:crypto.randomUUID(),name,phone:challenge.phone,branchId:details.branchId,active:true,createdBy:"self-service",registeredAt:new Date(now).toISOString(),privacyConsentAt:new Date(now).toISOString()};
   state.customers.push(customer);
  }

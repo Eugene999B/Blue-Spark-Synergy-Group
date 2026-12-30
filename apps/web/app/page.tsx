@@ -1,3 +1,4 @@
+import ThemeToggle from "../components/theme-toggle";
 import Image from "next/image";
 import { STAFF_ORIGIN,CUSTOMER_ORIGIN,COMPANY_ORIGIN } from "../lib/portal-origins";
 import { companyProfile } from "../lib/company-profile";
@@ -14,13 +15,13 @@ export default async function Home(){
   <header className="public-header"><div className="public-container public-header-inner">
    <a href="/" className="public-brand"><img src="/logo-official.svg" alt="Blue Spark Synergy Group official logo"/><span><strong>Blue Spark</strong><small>SYNERGY GROUP</small></span></a>
    <nav aria-label="Main navigation"><a href="#services">Loan services</a><a href="#how-it-works">How it works</a><a href="/company/help">Support</a></nav>
-   <div className="public-header-actions"><a className="public-staff-link" href={STAFF_ORIGIN}>Staff sign in</a><a className="public-button small" href={CUSTOMER_ORIGIN+"/customer/login"}><UserRound size={17}/> <span>Customer sign in</span><ArrowUpRight size={15}/></a></div>
+   <div className="public-header-actions"><ThemeToggle/><a className="public-staff-link" href={STAFF_ORIGIN}>Staff sign in</a><a className="public-button small" href={CUSTOMER_ORIGIN+"/customer/login"}><UserRound size={17}/> <span>Customer sign in</span><ArrowUpRight size={15}/></a></div>
   </div></header>
   <section className="public-hero"><div className="public-container public-hero-grid">
    <div className="public-hero-copy"><p className="public-eyebrow">Microcredit in Ghana</p><h1>Finance for<br className="desktop-break"/> the business<br className="desktop-break"/> <em>you’re building.</em></h1><p>Explore loan options, understand your repayment terms and manage your Blue Spark account — wherever business takes you.</p>
     <div className="public-cta"><a className="public-button" href="/company/help">Talk to our team <ArrowRight size={19}/></a><a className="public-outline" href={CUSTOMER_ORIGIN+"/customer/login"}>My account <ArrowUpRight size={18}/></a></div>
    </div>
-   <figure className="public-hero-figure"><div className="public-hero-visual"><Image src="/images/nima-market.webp" alt="Ghanaian traders and small businesses at Nima Market in Accra" fill priority sizes="(max-width: 800px) 100vw, (max-width: 1300px) 50vw, 650px" className="public-hero-image"/></div><figcaption><span>Nima Market, Accra, Ghana</span><small>Photo: <a href="https://commons.wikimedia.org/wiki/File:Market_Stalls.jpg" target="_blank" rel="noreferrer">Marvellousdurowaiye</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a> · resized &amp; cropped</small></figcaption></figure>
+   <figure className="public-hero-figure"><div className="public-hero-visual"><Image src="/images/ghana-tailoring.webp" alt="Close-up of a tailor sewing patterned fabric in Ghana" fill priority sizes="(max-width: 800px) 100vw, (max-width: 1300px) 50vw, 650px" className="public-hero-image"/></div><figcaption><span>Tailoring in Ghana</span><small>Photo: <a href="https://commons.wikimedia.org/wiki/File:Tailor_77.jpg" target="_blank" rel="noreferrer">Amuzujoe</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a> · resized &amp; cropped</small></figcaption></figure>
   </div></section>
   <section className="public-services-section" id="services"><div className="public-container">
    <div className="public-section-head"><h2>How can we help?</h2><a className="public-text-link" href="/company/help">Get help <ArrowUpRight size={17}/></a></div>

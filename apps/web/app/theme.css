@@ -1,0 +1,32 @@
+/* Browser-controlled theme, deliberately independent of device preferences. */
+html[data-bs-theme="dark"]{--background:#101923;--surface:#192635;--ink:#f0f4fa;--muted:#b2c1d1;--line:#35475a;--blue:#92c4ff;color-scheme:dark}
+html[data-bs-theme="light"]{color-scheme:light}
+.bs-theme-toggle,.bs-workspace .bs-theme-toggle,.bs-auth-page .bs-theme-toggle{display:inline-grid;place-items:center;flex:none;width:42px;height:42px;min-height:42px;padding:0;border-radius:10px;background:var(--bs-surface,var(--pub-card,var(--surface)));color:var(--bs-ink,var(--pub-ink,var(--ink)));border:1px solid var(--bs-line,var(--pub-line,var(--line)));box-shadow:none;cursor:pointer}
+.bs-theme-toggle:hover{border-color:var(--bs-link,var(--pub-accent,var(--blue)))}
+.bs-theme-toggle:focus-visible{outline:3px solid #4fa9ff;outline-offset:3px}
+.bs-theme-floating{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));right:max(16px,env(safe-area-inset-right));z-index:90;box-shadow:0 4px 20px #14263c33}
+body:has(.bs-theme-inline)>.bs-theme-floating{display:none}
+.bs-header-tools{display:flex;align-items:center;gap:12px;min-width:0}
+.bs-header-tools .bs-account{max-width:none}
+html[data-bs-theme="dark"] input,html[data-bs-theme="dark"] select,html[data-bs-theme="dark"] textarea{color-scheme:dark}
+html[data-bs-theme="dark"] .bs-workspace .bs-top,html[data-bs-theme="dark"] .cp-top{background:var(--bs-surface)}
+/* Keep narrow headers, cards, account names and action areas within the viewport. */
+@media(max-width:800px){.public-header-actions .bs-theme-toggle{width:34px;height:40px;min-height:40px}.public-header-actions .bs-theme-toggle svg{width:17px}.public-header-inner{grid-template-columns:minmax(0,1fr) auto}.public-header-actions .public-button.small{white-space:nowrap}.bs-header-tools{gap:8px}.bs-header-tools .bs-account>div{display:none}.bs-workspace .bs-top{gap:8px}.bs-workspace .bs-title{min-width:0;overflow-wrap:anywhere}.bs-workspace .bs-title h1{font-size:clamp(21px,5.4vw,28px)}.bs-auth-v4 .auth-v4-header{gap:8px}.bs-auth-v4 .auth-v4-audience{white-space:normal;text-align:right}.bs-workspace .bs-theme-toggle,.bs-auth-page .bs-theme-toggle{width:40px;height:40px;min-height:40px}.cp-top .bs-header-tools button.cp-text-button{white-space:nowrap}.bs-content,.cp-content{min-width:0}.bs-workspace .bs-record-actions{flex-wrap:wrap}.bs-workspace .bs-record-actions>*{max-width:100%}.bs-workspace .bs-record{overflow-wrap:anywhere}.bs-workspace table{white-space:normal}.bs-workspace img{max-width:100%}}
+@media(max-width:390px){.public-header-actions .public-button.small span{font-size:11px}.public-header-actions .public-button.small svg{display:none}.public-header-actions{gap:5px}.public-header-actions .public-button.small{padding-inline:7px}.public-brand{gap:6px}.public-brand strong{font-size:16px}.public-brand img{width:38px}.public-brand small{letter-spacing:.08em}.bs-auth-v4 .auth-v4-audience{font-size:10px}.bs-auth-v4 .auth-v4-brand{font-size:18px}.bs-auth-v4 .auth-v4-brand img{width:42px}}
+@media print{.bs-theme-toggle{display:none!important}}
+.bs-test-notice{display:flex;align-items:flex-start;gap:9px;padding:12px 14px;border:1px solid var(--bs-line);border-radius:9px;background:var(--bs-warn-bg);color:var(--bs-warn);font-weight:650;font-size:13px;line-height:1.45}
+.bs-test-notice svg{flex:none}
+:root{--verify-good:#126744;--verify-warn:#905710}
+html[data-bs-theme="dark"]{--verify-good:#9be4ba;--verify-warn:#f6d48a}
+/* Light mode also changes the workspace navigation rather than only the content cards. */
+html[data-bs-theme="light"] .bs-workspace:not(.cp-portal) .bs-side,html[data-bs-theme="light"] .bs-mobile-head{background:#fff;color:#172b40;border-right:1px solid #dce3eb}
+html[data-bs-theme="light"] .bs-workspace .bs-side-brand{color:#173554!important}
+html[data-bs-theme="light"] .bs-workspace .bs-side-brand small{color:#53667b}
+html[data-bs-theme="light"] .bs-workspace .bs-nav-label{color:#617488}
+html[data-bs-theme="light"] .bs-workspace .bs-side nav a,html[data-bs-theme="light"] .bs-workspace .bs-side .bs-signout{color:#344a61}
+html[data-bs-theme="light"] .bs-workspace .bs-side nav a:hover,html[data-bs-theme="light"] .bs-workspace .bs-side .bs-signout:hover{background:#eff5fc}
+html[data-bs-theme="light"] .bs-workspace .bs-side nav a.bs-nav-current{background:#e5effb;color:#1558a5;box-shadow:inset 3px 0 #1558a5}
+html[data-bs-theme="light"] .bs-workspace .bs-side .bs-signout{border-top-color:#dce3eb}
+html[data-bs-theme="light"] .bs-workspace .bs-mobile-head .bs-icon-button{background:#f3f6fb;color:#1558a5;border-color:#dce3eb}
+html[data-bs-theme="dark"] .public-contact-section .public-button{background:#e9c26f;border-color:#e9c26f;color:#142d49!important}
+html[data-bs-theme="dark"] .public-contact-section .public-button:hover{background:#f7d893}

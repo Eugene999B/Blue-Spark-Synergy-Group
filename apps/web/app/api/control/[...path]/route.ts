@@ -1,3 +1,4 @@
+import {containsSyntheticId} from "../../../../lib/control/test-data";
 import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
 import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record} from "../../../../lib/control/customer-portal";
 import {changeStaffAssignment} from "../../../../lib/control/engine";
@@ -91,7 +92,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
       if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
-      const viewer = { id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
+      const viewer = { testDataPresent:!!state.syntheticTestData, id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
       const p=permissionsOf(state,staff), services=staffPortalView(state,staff,p);
       return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
@@ -105,6 +106,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   const name = path.join("/");
   try {
     const body = await readBody(request,["customers/evidence/upload","servicing/evidence/upload"].includes(name)?2_810_000:40_000);
+    if(containsSyntheticId(body)&&!["customers/profile/read","documents/list","export","exports","accounting/statements/export"].includes(name))return json({error:"This is a synthetic, read-only pre-launch record. No real operation is permitted."},403);
     if(name==="admin-recovery"){
       limit("admin-recovery-source:"+clientSource(request));
       // No SMS or identity provider is used; the secret is independently generated with 256 bits of entropy.
@@ -391,12 +393,12 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(name==="accounting/journals/decide"){decideJournal(state,staff,permissionsOf(state,staff),String(body.id||""),body.approve===true,String(body.reason||""));return json({ok:true});}
       if(name==="accounting/journals/post"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");postJournal(state,staff,perms,String(body.id||""),String(body.sourceReference||""),body.attested===true,postingAllowed());return json({ok:true});}
       if(name==="accounting/journals/reversal"){const j=prepareJournalReversal(state,staff,perms,String(body.id||""),String(body.date||""),String(body.reference||""),String(body.reason||""));return json({ok:true,id:j.id});}
-      if(name==="accounting/statements/export"){const r=financialReport(state,staff,perms,String(body.from||""),String(body.to||""));recordExport(state,staff.id,"financial-statements");return new Response(csv(financialRows(r)),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="blue-spark-financial-statements.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
+      if(name==="accounting/statements/export"){const r=financialReport(state,staff,perms,String(body.from||""),String(body.to||""));recordExport(state,staff.id,"financial-statements");return new Response(csv(state.syntheticTestData?[["PRE-LAUNCH TEST DATA: includes fictional records; not genuine business activity."],...financialRows(r)]:financialRows(r)),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="blue-spark-financial-statements.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
       if(name==="accounting/accounts"){addLedgerAccount(state,staff.id,{code:String(body.code||""),name:String(body.name||""),type:String(body.type||"")});return json({ok:true});}
       if(name==="exports"){
         const kind=String(body.kind||""),p=permissionsOf(state,staff);
         if(!canExport(kind,p,staff.roleId))return json({error:"Report access denied."},403);
-        const output=csv(exportRows(state,staff,p,kind));recordExport(state,staff.id,kind);
+        const rows=exportRows(state,staff,p,kind);const output=csv(state.syntheticTestData?[["PRE-LAUNCH TEST DATA: includes fictional records; not genuine business activity."],...rows]:rows);recordExport(state,staff.id,kind);
         return new Response(output,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="blue-spark-'+kind+'.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
       }
       if(name==="documents"){

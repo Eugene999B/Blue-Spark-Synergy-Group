@@ -73,6 +73,7 @@ export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted
 export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
+  syntheticTestData?:{version:number;seededAt:string};
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
   staff: Staff[]; products: Product[]; businessPolicies: BusinessPolicy[]; customers: Customer[]; applications: Application[]; audit: AuditEvent[]; invites: StaffInvite[]; recoveries: StaffRecovery[]; usedAdminRecoveryHashes: string[]; ledgerAccounts?:LedgerAccount[]; smsPolicy?:SmsPolicy; journalDrafts?:JournalDraft[]; customerPortal?:PortalData; smsCentre?:SmsCentreData; caseData?:CaseData; servicing?:ServicingData;
 }

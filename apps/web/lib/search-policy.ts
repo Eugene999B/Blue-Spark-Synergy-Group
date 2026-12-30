@@ -1,7 +1,7 @@
 // Search eligibility is intentionally deny-by-default. Authentication remains independent.
 export const COMPANY_SEARCH_PATHS = ["/", "/company/help", "/company/security"] as const;
 export const COMPANY_SEARCH_IMAGES: Readonly<Record<string, readonly string[]>> = {
- "/": ["/logo-official.svg", "/images/brand-logo.png", "/images/nima-market.webp"],
+ "/": ["/logo-official.svg", "/images/brand-logo.png", "/images/ghana-tailoring.webp"],
 };
 export const CUSTOMER_SEARCH_PATHS = ["/customer/login"] as const;
 export function searchPaths(portal: string | undefined, host: string, officialHost: string | undefined): readonly string[] {

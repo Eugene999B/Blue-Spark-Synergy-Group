@@ -40,7 +40,7 @@ export async function POST(req:Request){
    const account=customer&&p.accounts.find(a=>a.customerId===customer.id);
    const bound=customer&&(customer.portalBindingVerifiedAt||(customer.createdBy==="self-service"&&customer.privacyConsentAt&&account));
    const mode=existing.length&&!bound?"assistance":account&&result.challenge.intent!=="reset"?"sign_in":existing.length&&(result.challenge.intent!=="reset"||account)?"existing":!existing.length&&p.allowNew&&result.challenge.intent==="activate"?"new":"assistance";
-   return json({proof:result.proof,mode,branches:mode==="new"?state.branches.filter(b=>b.active).map(b=>({id:b.id,name:b.name})):[]});
+   return json({proof:result.proof,mode,branches:mode==="new"?state.branches.filter(b=>b.active&&!b.id.startsWith("bs-test-v1-")).map(b=>({id:b.id,name:b.name})):[]});
   });
   if(action==="pin/setup"){
    const pin=String(input.pin||"");if(!validPin(pin)||pin!==String(input.confirmPin||""))return json({error:"Choose matching six-digit PINs. Avoid simple sequences."},400);
