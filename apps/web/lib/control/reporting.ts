@@ -11,7 +11,7 @@ export function scopeFor(viewer:Staff,p:readonly string[]){return (branchId:stri
 export function smsRows(state:ControlState){
  const mask=(phone:string)=>phone.slice(0,6)+"****"+phone.slice(-3);
  const status=(s:string,expires:number)=>expires<=Date.now()&&["sending","sent"].includes(s)?"expired":s;
- const invitations=state.invites.map(i=>({id:i.id,kind:"Invitation",phone:mask(i.phone),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
+ const invitations=state.invites.filter(i=>i.status!=="revoked").map(i=>({id:i.id,kind:"Invitation",phone:mask(i.phone),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
  const recoveries=state.recoveries.map(i=>({id:i.id,kind:"Password recovery",phone:mask(state.staff.find(s=>s.id===i.staffId)?.phone||""),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
  const otp=(state.customerPortal?.challenges||[]).map(c=>({id:c.id,kind:c.intent==="reset"?"Customer PIN recovery":"Customer verification",phone:mask(c.phone),issuedAt:c.issuedAt,expiresAt:c.expiresAt,status:c.status==="used"||c.status==="verified"?"verified":status(c.status,c.expiresAt)}));
  const notices=(state.smsCentre?.campaigns||[]).flatMap(c=>c.recipients.map(r=>({id:c.id+":"+r.key,kind:"Service notice",phone:mask(r.phone),issuedAt:r.updatedAt,expiresAt:null,status:r.status})));

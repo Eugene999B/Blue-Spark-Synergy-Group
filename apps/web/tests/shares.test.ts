@@ -75,3 +75,43 @@ test("fictional ledger entries are excluded from shareholder financial aggregate
  s.journalDrafts=[{id:"real-journal",date:day,status:"posted",branchId:"real",lines},{id:"bs-test-v1-journal",date:day,status:"posted",branchId:"bs-test-v1-fake",lines}] as any;
  const v=shareholderView(s,holder,day,day,now);assert.equal(v.financials?.assets,101);assert.equal(v.estimatedEquity,101);
 });
+
+import {compactStaffInvitations,consumeStaffInviteQuota} from "../lib/control/staff-invite-privacy.ts";
+import {publicState} from "../lib/control/engine.ts";
+import {smsRows} from "../lib/control/reporting.ts";
+test("revoking a pending shareholder invitation removes personal data, SMS history and the reserved share; late callbacks cannot reactivate it",()=>{
+ const {s,admin,holder}=fixture();recordSharePosition(s,admin,holder.id,8000,0,"Register A",now);
+ const phone="+233244000005",hash="d".repeat(64),profile=inviteProfile({name:"Private Invitee",dateOfBirth:"1995-07-05",email:"test@example.com"},now);
+ consumeStaffInviteQuota(s,key,phone,now);
+ const invite=reserveStaffInvite(s,admin.id,{name:"Private Invitee",phone,roleId:"shareholder",branchId:null,sharePercentage:"20",shareReference:"Private ownership reference"},hash,now);
+ assert.equal(allocatedBps(s,now),10000);finishStaffInvite(s,invite.id,true,now+1);
+ const otp=reserveInviteOtp(s,hash,phone,profile,pw,"314159",key,now+2);
+ assert.ok(smsRows(s).some(i=>i.id===invite.id));
+ assert.throws(()=>revokeStaffInvite(s,holder.id,invite.id),/Administrator|permission/);
+ revokeStaffInvite(s,admin.id,invite.id);
+ assert.equal(s.invites.length,0);assert.equal(publicState(s,admin).invites.length,0);assert.equal(smsRows(s).some(i=>i.id===invite.id),false);
+ assert.equal(allocatedBps(s,now+3),8000);assert.equal(finishStaffInvite(s,invite.id,true,now+3),false);assert.equal(finishInviteOtp(s,invite.id,otp.id,true,now+3),false);
+ assert.throws(()=>verifyInviteOtp(s,hash,phone,profile,pw,otp.id,"314159",key,now+3),/invalid or expired/);
+ assert.throws(()=>acceptStaffInvite(s,hash,phone,pw,"hash",now+3,profile),/invalid or expired/);
+ const document=JSON.stringify(s);for(const secret of [invite.id,phone,"Private Invitee","Private ownership reference",hash,otp.id])assert.ok(!document.includes(secret),secret+" removed");
+ assert.equal(s.staff.length,4);
+ consumeStaffInviteQuota(s,key,phone,now+4);
+ const next=reserveStaffInvite(s,admin.id,{name:"New invitation",phone,roleId:"shareholder",branchId:null,sharePercentage:"20",shareReference:"New register"}, "e".repeat(64),now+4);
+ assert.ok(next.id!==invite.id);assert.equal(allocatedBps(s,now+5),10000);
+});
+test("legacy revoked invitations are removed, but aggregate quotas still prevent revoke-and-resend abuse and expire",()=>{
+ const {s,admin}=fixture(),phone="+233244000005";
+ // Legacy data intentionally simulates records created before deletion was introduced.
+ const invite=reserveStaffInvite(s,admin.id,{name:"Legacy Private Name",phone,roleId:"shareholder",branchId:null,sharePercentage:"5",shareReference:"Legacy register"}, "b".repeat(64),now);
+ invite.status="revoked";invite.tokenHash="";
+ compactStaffInvitations(s,key,now+1);
+ assert.equal(s.invites.length,0);
+ assert.ok(!JSON.stringify(s).includes(invite.id));assert.ok(!JSON.stringify(s).includes(phone));assert.ok(!JSON.stringify(s).includes("Legacy Private Name"));
+ for(let i=0;i<4;i++)consumeStaffInviteQuota(s,key,phone,now+2+i);
+ assert.throws(()=>consumeStaffInviteQuota(s,key,phone,now+6),/Invitation limit/);
+ for(let i=0;i<25;i++)consumeStaffInviteQuota(s,key,"+233244100"+String(i).padStart(3,"0"),now+8+i);
+ assert.throws(()=>consumeStaffInviteQuota(s,key,"+233244999999",now+40),/Invitation limit/);
+ compactStaffInvitations(s,key,now+25*3_600_000);
+ assert.deepEqual(s.staffInviteQuota?.buckets,{});
+ consumeStaffInviteQuota(s,key,phone,now+25*3_600_000+1);
+});

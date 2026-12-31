@@ -1,4 +1,5 @@
 import {captureSmsAlerts} from "./sms-alerts";
+import {compactStaffInvitations} from "./staff-invite-privacy";
 import {encryptFile,decryptFile} from "./case-files";
 import { randomBytes, scrypt, timingSafeEqual, createHmac } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -121,7 +122,7 @@ async function databaseTransaction<T>(url: string, work: (state: ControlState,va
 }
 function normalize(parsed: ControlState): ControlState {
   const base = emptyState();
-  return {
+  const state:ControlState = {
     ...base, ...parsed,
     security: { ...base.security, ...parsed.security, mfaRequiredForStaff: false },
     businessPolicies: parsed.businessPolicies || [],
@@ -134,6 +135,8 @@ function normalize(parsed: ControlState): ControlState {
     products:(parsed.products||[]).map(p=>({...p,rateBasis:p.rateBasis||"ANNUAL",pricingVerified:p.pricingVerified===true&&!(p.method==="REDUCING"&&p.rateBasis==="FOR_THE_TERM")})),
     roles: parsed.roles?.length ? [...parsed.roles, ...base.roles.filter(r=>!parsed.roles.some(p=>p.id===r.id))].map(r=>r.system?base.roles.find(x=>x.id===r.id)||r:{...r,permissions:r.permissions.includes("lending.originate")?r.permissions.filter(p=>p!=="lending.branch_review"&&p!=="lending.head_office"):r.permissions}) : base.roles
   };
+  compactStaffInvitations(state,Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64"),Date.now());
+  return state;
 }
 
 /** Read the business profile without taking a write lock or loading staff/customer records. */

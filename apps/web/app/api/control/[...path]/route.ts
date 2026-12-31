@@ -1,4 +1,5 @@
 import {shareholderView,hasShareholding,percentageBps,recordSharePosition,prepareDistribution,reviewDistribution,recordDistributionPayment} from "../../../../lib/control/shares";
+import {consumeStaffInviteQuota} from "../../../../lib/control/staff-invite-privacy";
 import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp} from "../../../../lib/control/staff-invitation";
 import {launchReadiness} from "../../../../lib/control/launch-readiness";
 import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
@@ -176,7 +177,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(!state.smsPolicy?.senderApproved)throw new Error("Confirm sender approval in the SMS centre first.");
         limit("invite:"+staff.id);
         if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
-        return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null,sharePercentage:body.sharePercentage,shareReference:body.shareReference},tokenHash,Date.now());
+        const phone=normalizePhone(String(body.phone||"")),now=Date.now();
+        consumeStaffInviteQuota(state,Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64"),phone,now);
+        return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone,roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null,sharePercentage:body.sharePercentage,shareReference:body.shareReference},tokenHash,now);
       });
       const sent=await sendStaffLink(invite.phone,token,"invite",invite.name);
       const activated=await locked(state=>finishStaffInvite(state,invite.id,sent,Date.now()));

@@ -76,6 +76,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   shares?:ShareData;
+  staffInviteQuota?:import("./staff-invite-privacy").StaffInviteQuota;
   publicSupport?:import("./public-support").PublicTicket[];
   syntheticTestData?:{version:number;seededAt:string};
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
@@ -729,8 +730,8 @@ export function revokeStaffInvite(state: ControlState,actorId:string,id:string):
   inviteAdmin(state,actorId);
   const invite=state.invites.find(i=>i.id===id);
   if(!invite||!["sent","sending"].includes(invite.status))throw new Error("Invitation is not active.");
-  invite.status="revoked";invite.tokenHash="";delete invite.otp;
-  audit(state,actorId,"staff.invite_revoked",invite.roleId);
+  state.invites=state.invites.filter(i=>i.id!==id);
+  audit(state,actorId,"staff.invite_revoked","Invitation removed; no recipient details retained.");
 }
 export function acceptStaffInvite(state:ControlState,tokenHash:string,phone:string,password:string,passwordHash:string,now:number,profile?:{name:string;dateOfBirth:string;email?:string}): Staff {
   if(!/^[a-f0-9]{64}$/.test(tokenHash))throw new Error("Invitation is invalid or expired.");
@@ -788,7 +789,7 @@ export function publicState(state: ControlState, viewer: Staff) {
     applications: applicationRead ? state.applications.filter(a => branch(a.branchId) && (!permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || a.originatedBy===viewer.id)).map(a=>({...a,servicingStatus:state.servicing?.accounts.some(ac=>ac.applicationId===a.id)?(totalDue(state.servicing.accounts.find(ac=>ac.applicationId===a.id)!)===0?"settled":"released"):undefined,guarantorEvidence:a.guarantorEvidence?.map(g=>({...g,phone:maskPhone(g.phone)}))})) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword, ...(viewer.roleId==="super"?{dateOfBirth:s.dateOfBirth,email:s.email,phoneVerifiedAt:s.phoneVerifiedAt,shareholder:!!state.shares?.positions.some(p=>p.staffId===s.id&&p.bps>0)}:{}) })) : [],
-    invites: viewer.roleId==="super" ? state.invites.map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now()),shareBps:i.shareBps||0})).reverse() : [],
+    invites: viewer.roleId==="super" ? state.invites.filter(i=>i.status!=="revoked").map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now()),shareBps:i.shareBps||0})).reverse() : [],
     postingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true" && process.env.FINANCIAL_POSTING_ENABLED === "true",
     loanRecordingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true" && (process.env.FINANCIAL_POSTING_ENABLED==="true"||process.env.BLUE_SPARK_LOAN_RECORDING_ENABLED==="true"),
     smsEnabled: false,
