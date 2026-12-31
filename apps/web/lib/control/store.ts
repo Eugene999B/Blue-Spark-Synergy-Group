@@ -1,3 +1,4 @@
+import {captureSmsAlerts} from "./sms-alerts";
 import {encryptFile,decryptFile} from "./case-files";
 import { randomBytes, scrypt, timingSafeEqual, createHmac } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -15,7 +16,9 @@ export function locked<T>(work: (state: ControlState, vault?:EvidenceVault) => P
     if (url) return databaseTransaction(url, work);
     if (process.env.RAILWAY_SERVICE_NAME || process.env.NODE_ENV === "production" && process.env.BLUE_SPARK_LOCAL_TEST !== "true") throw new Error("Institution database is unavailable.");
     const state = await load();
+    const previous=new Set(state.audit), before=new Map(state.applications.map(a=>[a.id,a.status]));
     const result = await work(state);
+    captureSmsAlerts(state,state.audit.filter(e=>!previous.has(e)),before);
     state.audit=state.audit.slice(0,500);
     await save(state);
     return result;
@@ -88,7 +91,7 @@ async function databaseTransaction<T>(url: string, work: (state: ControlState,va
     await client.query("create or replace function bluespark_audit_immutable() returns trigger language plpgsql as $$ begin raise exception 'Audit events cannot be altered'; end; $$");
     await client.query("do $$ begin if not exists (select 1 from pg_trigger where tgname='bluespark_audit_immutable_trigger' and tgrelid='bluespark_control_audit'::regclass) then create trigger bluespark_audit_immutable_trigger before update or delete or truncate on bluespark_control_audit for each statement execute function bluespark_audit_immutable(); end if; end; $$");
     const tail=await client.query<{event_hash:string}>("select event_hash from bluespark_control_audit order by seq desc limit 1");
-    let previous=tail.rows[0]?.event_hash||"GENESIS";const oldCount=state.audit.length;
+    let previous=tail.rows[0]?.event_hash||"GENESIS";const oldAudit=new Set(state.audit);const before=new Map(state.applications.map(a=>[a.id,a.status]));
     const key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");if(key.length!==32)throw new Error("Audit signing key unavailable.");
     const append=async(event:AuditEvent)=>{const serialized=JSON.stringify(event);const hash=createHmac("sha256",key).update(previous+"\n"+serialized).digest("hex");await client.query("insert into bluespark_control_audit(event_text,previous_hash,event_hash) values($1,$2,$3)",[serialized,previous,hash]);previous=hash;};
     if(!tail.rows.length)for(const event of [...state.audit].reverse())await append(event);
@@ -98,7 +101,9 @@ async function databaseTransaction<T>(url: string, work: (state: ControlState,va
       get:async(id)=>{await ensure();const r=await client.query<{payload:Buffer}>("select payload from bluespark_evidence_vault where id=$1",[id]);if(!r.rows[0])throw new Error("Private file unavailable.");return decryptFile(id,r.rows[0].payload);}
     };
     const response = await work(state,vault);
-    for(const event of state.audit.slice(0,Math.max(0,state.audit.length-oldCount)).reverse())await append(event);
+    const events=state.audit.filter(e=>!oldAudit.has(e));
+    captureSmsAlerts(state,events,before);
+    for(const event of events.reverse())await append(event);
     state.audit=state.audit.slice(0,500);
     await client.query("update bluespark_control set document = $1::jsonb where id = 1", [JSON.stringify(state)]);
     await client.query("commit");

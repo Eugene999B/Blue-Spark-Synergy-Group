@@ -15,7 +15,8 @@ export function smsRows(state:ControlState){
  const recoveries=state.recoveries.map(i=>({id:i.id,kind:"Password recovery",phone:mask(state.staff.find(s=>s.id===i.staffId)?.phone||""),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
  const otp=(state.customerPortal?.challenges||[]).map(c=>({id:c.id,kind:c.intent==="reset"?"Customer PIN recovery":"Customer verification",phone:mask(c.phone),issuedAt:c.issuedAt,expiresAt:c.expiresAt,status:c.status==="used"||c.status==="verified"?"verified":status(c.status,c.expiresAt)}));
  const notices=(state.smsCentre?.campaigns||[]).flatMap(c=>c.recipients.map(r=>({id:c.id+":"+r.key,kind:"Service notice",phone:mask(r.phone),issuedAt:r.updatedAt,expiresAt:null,status:r.status})));
- return [...invitations,...recoveries,...otp,...notices].sort((a,b)=>b.issuedAt-a.issuedAt);
+ const alerts=(state.smsAlerts?.jobs||[]).map(j=>({id:j.id,kind:"Automated notice",phone:j.phoneMasked,issuedAt:j.updatedAt,expiresAt:null,status:j.status}));
+ return [...invitations,...recoveries,...otp,...notices,...alerts].sort((a,b)=>b.issuedAt-a.issuedAt);
 }
 export function reportFor(state:ControlState,viewer:Staff,p:readonly string[]){
  const scope=scopeFor(viewer,p), full=reportingAllowed(p), operations=p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x));

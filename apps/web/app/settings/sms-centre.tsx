@@ -8,7 +8,7 @@ type Centre=ReturnType<typeof smsCentreView>&{noticeEnabled:boolean};
 type Branch={id:string;name:string};
 type Filter="compose"|"outbox"|"history"|"templates"|"provider";
 const statuses:Record<string,string>={queued:"Queued",sending:"Submitting",accepted:"Gateway accepted",sent:"Gateway accepted",rejected:"Rejected",failed:"Failed",unknown:"Check provider",skipped:"Skipped",cancelled:"Cancelled",revoked:"Revoked",expired:"Expired",verified:"Verified"};
-const statusLabel=(s:string,kind?:string)=>s==="accepted"&&kind&&kind!=="Service notice"?"Link redeemed":statuses[s]||s;
+const statusLabel=(s:string,kind?:string)=>s==="accepted"&&kind&&!["Service notice","Automated notice"].includes(kind)?"Link redeemed":statuses[s]||s;
 const when=(n:number)=>new Date(n).toLocaleString("en-GH",{dateStyle:"medium",timeStyle:"short",timeZone:"Africa/Accra"});
 async function call(path:string,body?:unknown){const r=await fetch("/api/control/"+path,{method:body===undefined?"GET":"POST",headers:body===undefined?undefined:{"content-type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Request failed.");return d;}
 function Pill({status,kind}:{status:string;kind?:string}){return <span className={"bs-status "+(["accepted","sent","verified"].includes(status)?"active":["queued","sending","unknown","expired","rejected","failed"].includes(status)?"pending":"")}>{statusLabel(status,kind)}</span>;}
@@ -27,7 +27,7 @@ export default function SmsCentre({configured,approved,rows,branches,onSave,onRe
  const recipients=data?.directory.filter(r=>selected.includes(r.key))||[];
  const segments=recipients.length; // one permitted segment per selected record, server's deduped count can be smaller.
  if(!data)return <div role={error?"alert":"status"} className="bs-work-empty"><MessageCircle size={28}/><h3>{error||"Loading communications…"}</h3>{error&&<button onClick={()=>run(reload)}>Try again</button>}</div>;
- return <div className="sms-v3">
+ return <div className="sms-v3"><a className="bs-back-link" href="/settings?tab=sms-alerts">Manage automated SMS notifications →</a>
   <section className="sms-banner"><div className="sms-banner-icon"><MessageCircle size={26}/></div><div><h2>Communications</h2><p>Staff notices, customer updates and account verification</p></div><span className={"bs-status "+(data.noticeEnabled?"active":"pending")}>{data.noticeEnabled?"Sending ready":approved?"Dispatch paused":"Sender approval required"}</span></section>
   <div className="sms-stats">{[{label:"Queued",value:queued,Icon:Clock3},{label:"Gateway accepted",value:accepted,Icon:CheckCircle2},{label:"Needs attention",value:attention,Icon:AlertCircle}].map(({label,value,Icon})=><button key={label} onClick={()=>nav("outbox")}><Icon size={19}/><span>{label}</span><strong>{value}</strong></button>)}</div>
   <nav className="sms-tabs" aria-label="SMS views">{([{id:"compose",name:"Compose",Icon:Send},{id:"outbox",name:"Outbox",Icon:Clock3},{id:"history",name:"History",Icon:FileText},{id:"templates",name:"Templates",Icon:MessageCircle},{id:"provider",name:"Provider",Icon:Settings2}] as const).map(({id,name,Icon})=><button key={id} type="button" aria-pressed={view===id} onClick={()=>nav(id)}><Icon size={18}/><span>{name}</span></button>)}</nav>

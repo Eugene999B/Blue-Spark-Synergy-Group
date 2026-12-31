@@ -118,7 +118,7 @@ export function requestKyc(state:ControlState,c:Customer){
 export function addMessage(state:ControlState,c:Customer,sender:"customer"|"staff",text:string,staffId?:string){
  const body=text.trim();if(body.length<1||body.length>1000)throw new Error("Enter a message of 1–1000 characters.");
  const data=portal(state);if(data.messages.filter(m=>m.customerId===c.id&&m.sender===sender&&Date.parse(m.at)>Date.now()-3600000).length>=30)throw new Error("Too many messages. Try again later.");
- data.messages.push({id:crypto.randomUUID(),customerId:c.id,sender,staffId,text:body,at:new Date().toISOString(),readByCustomer:sender==="customer",readByStaff:sender==="staff"});record(state,staffId||c.id,"portal.message",sender==="staff"?"Staff message sent":"Customer message received");
+ data.messages.push({id:crypto.randomUUID(),customerId:c.id,sender,staffId,text:body,at:new Date().toISOString(),readByCustomer:sender==="customer",readByStaff:sender==="staff"});record(state,staffId||c.id,sender==="staff"?"portal.staff_message":"portal.message",sender==="staff"?c.id:"Customer message received");
 }
 export function scopedCustomer(state:ControlState,staff:Staff,p:Permission[],id:string){
  if(!p.some(x=>["customers.read","customers.write","customers.support","lending.originate","lending.branch_review","lending.head_office"].includes(x)))throw new Error("Customer access denied.");

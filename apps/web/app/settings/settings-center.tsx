@@ -4,6 +4,7 @@ import CustomerWorkspace from "./customer-workspace";
 import AuthFrame from "../../components/auth-frame";
 import { COMPANY_ORIGIN, CUSTOMER_ORIGIN } from "../../lib/portal-origins";
 import SmsCentre from "./sms-centre";
+import SmsAlerts from "./sms-alerts";
 import LoanAccounts from "./loan-accounts";
 import TermsSettings from "./terms-settings";
 import {Eye,EyeOff} from "lucide-react";
@@ -31,7 +32,7 @@ type State={
   branches:Branch[]; roles:Role[]; products:Product[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="payments"|"support"|"loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="payments"|"support"|"loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"sms-alerts"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
  {key:"support",title:"Website enquiries",icon:MailCheck},{key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
   {key:"account",title:"My account",icon:LockKeyhole},
@@ -41,7 +42,7 @@ const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
   {key:"terms",title:"Terms & agreements",icon:FileText,need:"staff.grant_admin"},
   {key:"finance",title:"Portfolio reports",icon:LayoutDashboard},
   {key:"accounting",title:"Accounting",icon:Wallet},
-  {key:"sms",title:"SMS centre",icon:Send},
+  {key:"sms",title:"SMS centre",icon:Send},{key:"sms-alerts",title:"SMS notifications",icon:Send,need:"staff.grant_admin"},
   {key:"exports",title:"Exports",icon:FileText},
   {key:"documents",title:"Loan documents",icon:FileText},
   {key:"overview",title:"Overview",icon:Settings2},
@@ -77,10 +78,10 @@ export default function SettingsCenter({initialLoan="",initialTab}:{initialTab:s
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
   const customerServices=can("customers.write")||can("customers.support")||loan;
-  const allowed=tab==="support"?can("customers.support")||can("customers.write"):tab==="payments"?can("lending.collect")||can("finance.read")||can("finance.review"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):tab==="sms"?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const allowed=tab==="support"?can("customers.support")||can("customers.write"):tab==="payments"?can("lending.collect")||can("finance.read")||can("finance.review"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):(tab==="sms"||tab==="sms-alerts")?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
-    {["organization","branches","business-policy","products","security","terms"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
+    {["organization","branches","business-policy","products","security","terms","sms-alerts"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
     {!allowed&&<div className="bs-empty">You do not have access to this workspace. <a href="/settings">Return to overview</a></div>}
     {error&&<p className="calc-error" role="alert">{error}</p>}
     {notice&&<div className="st-feedback" role="status"><Check size={16}/>{notice}</div>}
@@ -96,6 +97,7 @@ export default function SettingsCenter({initialLoan="",initialTab}:{initialTab:s
         {tab==="account"&&<MyAccount state={state} onSaved={async()=>{await reload();setNotice("Password changed.");}}/>}
         {tab==="journals"&&can("finance.read")&&<JournalRegister accounts={state.ledgerAccounts||[]} branches={state.branches} rows={state.journalDrafts||[]} viewer={state.viewer} onSubmit={async v=>{await call("accounting/journals",v);await reload();setNotice("Journal submitted for independent review.");}} onDecide={async v=>{await call("accounting/journals/decide",v);await reload();setNotice("Journal review recorded.");}} postingEnabled={state.postingEnabled} onPost={async v=>{await call("accounting/journals/post",v);await reload();setNotice("Journal posted.");}} onReverse={async v=>{await call("accounting/journals/reversal",v);await reload();setNotice("Correction submitted.");}}/>}
         {tab==="accounting"&&can("finance.read")&&<><FinancialStatements/><Accounting accounts={state.ledgerAccounts||[]} canManage={can("finance.reconcile")&&can("scope.all")} onSave={async value=>{await call("accounting/accounts",value);await reload();setNotice("Account created.");}}/></>}
+        {tab==="sms-alerts"&&allowed&&<SmsAlerts/>}
         {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} branches={state.branches} onRefresh={reload} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
         {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer}/>}
         {tab==="documents"&&loan&&<Documents apps={state.applications||[]}/>}

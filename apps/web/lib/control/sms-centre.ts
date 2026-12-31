@@ -18,8 +18,8 @@ const validPhone=(s:string)=>/^\+233[235][0-9]{8}$/.test(s);
 export const maskedPhone=(s:string)=>validPhone(s)?s.slice(0,6)+"****"+s.slice(-3):"Unavailable";
 function authorize(staff:Staff){if(staff.roleId!=="super"||staff.branchId!==null||staff.status!=="active")throw new Error("Super Administrator access required.");}
 export function eligibleRecipients(state:ControlState,customerEnabled:boolean):SmsRecipient[]{
- const staff=state.staff.filter(s=>s.status==="active"&&!s.mustChangePassword&&validPhone(s.phone)).map(s=>({key:"staff:"+s.id,name:s.name,kind:"staff" as const,branchId:s.branchId,phone:s.phone}));
- const customers=customerEnabled?state.customers.filter(c=>c.active&&!c.portalBlocked&&!!c.smsServiceConsentAt&&!!state.customerPortal?.accounts.some(a=>a.customerId===c.id)&&validPhone(c.phone)).map(c=>({key:"customer:"+c.id,name:c.name,kind:"customer" as const,branchId:c.branchId,phone:c.phone})):[];
+ const staff=state.staff.filter(s=>s.status==="active"&&!s.mustChangePassword&&!s.id.startsWith("bs-test-v1-")&&!s.branchId?.startsWith("bs-test-v1-")&&validPhone(s.phone)).map(s=>({key:"staff:"+s.id,name:s.name,kind:"staff" as const,branchId:s.branchId,phone:s.phone}));
+ const customers=customerEnabled?state.customers.filter(c=>c.active&&!c.portalBlocked&&!c.id.startsWith("bs-test-v1-")&&!c.branchId.startsWith("bs-test-v1-")&&!!c.smsServiceConsentAt&&!!state.customerPortal?.accounts.some(a=>a.customerId===c.id)&&validPhone(c.phone)).map(c=>({key:"customer:"+c.id,name:c.name,kind:"customer" as const,branchId:c.branchId,phone:c.phone})):[];
  return [...staff,...customers];
 }
 export function smsMessage(text:unknown){

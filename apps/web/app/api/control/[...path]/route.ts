@@ -1,3 +1,4 @@
+import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
 import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
 import {containsSyntheticId} from "../../../../lib/control/test-data";
 import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
@@ -82,11 +83,12 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
       if(name==="support"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(publicSupportView(state,staff,permissionsOf(state,staff)));}
+      if(name==="sms-alerts"){if(!staff||staff.mustChangePassword||staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);return json({...alertView(state,staff,Date.now()),gatewayReady:staffSmsConfigured()&&process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&state.smsPolicy?.senderApproved===true,customerReady:customerSmsConfigured()&&state.smsPolicy?.senderApproved===true,senderId:process.env.BLUE_SPARK_ARKESEL_SENDER_ID||"",workerConfigured:!!process.env.BLUE_SPARK_SMS_AUTOMATION_KEY});}
       if(name==="sms-centre"){if(!staff||staff.mustChangePassword||staff.roleId!=="super")return json({error:"Administrator access required."},403);return json({...smsCentreView(state,staff,process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now()),noticeEnabled:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if(name==="accounting/statements"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);const params=new URL(request.url).searchParams;return json(financialReport(state,staff,permissionsOf(state,staff),String(params.get("from")||""),String(params.get("to")||"")));}
       if(name==="servicing"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(servicingView(state,staff,permissionsOf(state,staff)));}
@@ -103,9 +105,18 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
 }
 
 export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
-  if (!originOk(request)) return json({ error: "Open this page on its own address before saving." }, 403);
   const { path } = await context.params;
   const name = path.join("/");
+  if(name==="sms-alerts/run"){
+    const secret=process.env.BLUE_SPARK_SMS_AUTOMATION_KEY||"",provided=request.headers.get("authorization")||"";
+    if(secret.length<32||!timingSafeEqual(createHash("sha256").update("Bearer "+secret).digest(),createHash("sha256").update(provided).digest()))return json({error:"Not found"},404);
+    try{
+      const batch=await locked(state=>reserveAlertBatch(state,Date.now(),staffSmsConfigured()&&process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true",customerSmsConfigured()&&process.env.REAL_CUSTOMER_DATA_ENABLED==="true"));
+      if(batch.length){const outcomes=await Promise.all(batch.map(async item=>({id:item.id,outcome:await sendServiceNotice(item.phone,item.message)})));await locked(state=>finishAlertBatch(state,outcomes,Date.now()));}
+      return json({ok:true,processed:batch.length});
+    }catch{return json({error:"Scheduled alert processing unavailable."},503);}
+  }
+  if (!originOk(request)) return json({ error: "Open this page on its own address before saving." }, 403);
   try {
     const body = await readBody(request,["customers/evidence/upload","servicing/evidence/upload"].includes(name)?2_810_000:40_000);
     if(containsSyntheticId(body)&&!["customers/profile/read","documents/list","export","exports","accounting/statements/export"].includes(name))return json({error:"This is a synthetic, read-only pre-launch record. No real operation is permitted."},403);
@@ -326,6 +337,11 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(name==="customers/kyc-pdf"){return pdf(await kycPdf(state,staff,perms,String(body.id||""),vault),"blue-spark-private-kyc.pdf");}
       if(name==="documents/list"){const a=loanScope(state,staff,perms,String(body.id||""));return json({documents:cases(state).issued.filter(d=>d.applicationId===a.id).map(({token,revision,customerId,applicationId,...d})=>d).reverse()});}
       if(name==="documents/download"){const d=cases(state).issued.find(d=>d.id===body.id);if(!d||!vault)throw new Error("Document unavailable.");(["dated-agreement","disclosure","receipt","statement"].includes(d.kind)?servicingScope:loanScope)(state,staff,perms,d.applicationId);const bytes=await vault.get(d.id);record(state,staff.id,"document.download",d.id);return pdf(bytes,d.id+".pdf");}
+      if(name==="sms-alerts/rule"){
+       if(staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
+       if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
+       saveAlertRule(state,staff,body,Date.now());return json({ok:true});
+      }
       if(name.startsWith("sms-centre/")){
        if(staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
        if(name==="sms-centre/campaign")return json({ok:true,...createSmsCampaign(state,staff,{title:body.title,message:body.message,keys:body.keys},process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now())});
