@@ -1,3 +1,4 @@
+import {javaApiFetch} from "../../../lib/java-api-request";
 import {NextResponse} from "next/server";
 export const dynamic="force-dynamic";
 export async function POST(request:Request){
@@ -11,10 +12,10 @@ export async function POST(request:Request){
   const base=process.env.BLUE_SPARK_API_URL;
   if(!base)return NextResponse.json({error:"Secure quotation service is not configured"},{status:503});
   try{
-    const result=await fetch(base.replace(/\/$/,"")+"/api/quotes",{
+    const result=await javaApiFetch(base.replace(/\/$/,"")+"/api/quotes",{
       method:"POST",headers:{"content-type":"application/json"},
-      body:JSON.stringify(data),cache:"no-store",signal:AbortSignal.timeout(10000)
-    });
+      body:JSON.stringify(data),cache:"no-store"
+    },true);
     const payload=await result.text();
     if(payload.length>16384)return NextResponse.json({error:"Quote service returned an oversized response"},{status:502});
     return new NextResponse(payload,{status:result.status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store, private"}});

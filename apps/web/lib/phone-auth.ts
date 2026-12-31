@@ -1,3 +1,4 @@
+import {javaApiFetch} from "./java-api-request";
 import {createCipheriv,createDecipheriv,createHash,randomBytes,timingSafeEqual} from "node:crypto";
 import {createRemoteJWKSet,jwtVerify} from "jose";
 import {cookies} from "next/headers";
@@ -61,7 +62,7 @@ export type StaffProfile={subject:string;id:string;displayName:string;grants:{ro
 export type CustomerProfile={subject:string;id:string;reference:string;fullName:string;branchName:string};
 type Profile=StaffProfile|CustomerProfile;
 async function profile(cfg:Config,token:string):Promise<Profile>{
- const r=await fetch(cfg.api+"/api/"+cfg.audience+"/session",{headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(8000)});
+ const r=await javaApiFetch(cfg.api+"/api/"+cfg.audience+"/session",{headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error"});
  if(!r.ok)throw Error("Account unavailable");return await r.json() as Profile;
 }
 export async function callback(a:Audience,req:NextRequest){

@@ -11,6 +11,6 @@ export async function GET(){
     pending??=readPublishedCompany();
     try{cache={value:await pending,expires:Date.now()+15000};}finally{pending=null;}
   }
-  return NextResponse.json(cache.value,{headers:{"cache-control":"no-store"}});
+  return NextResponse.json(cache.value,{headers:{"cache-control":"no-store","x-blue-spark-profile-ttl-ms":String(Math.max(0,cache.expires-Date.now()))}});
  }catch{return NextResponse.json({name:"Blue Spark Synergy Group",contact:null},{status:503,headers:{"cache-control":"no-store"}});}
 }

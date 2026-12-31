@@ -1,3 +1,4 @@
+import {javaApiFetch} from "../../../lib/java-api-request";
 import {NextResponse} from "next/server";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
@@ -14,10 +15,10 @@ export async function POST(request:Request) {
   const base=process.env.BLUE_SPARK_API_URL;
   if(!base)return NextResponse.json({error:"Quotation API unavailable"},{status:503});
   try {
-    const result=await fetch(base.replace(/\/$/,"")+"/api/schedules",{
+    const result=await javaApiFetch(base.replace(/\/$/,"")+"/api/schedules",{
       method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(data),
-      cache:"no-store",signal:AbortSignal.timeout(10000)
-    });
+      cache:"no-store"
+    },true);
     const payload=await result.text();
     if(payload.length>200000)return NextResponse.json({error:"Unexpected schedule response size"},{status:502});
     return new NextResponse(payload,{status:result.status,headers:{"content-type":"application/json; charset=utf-8",

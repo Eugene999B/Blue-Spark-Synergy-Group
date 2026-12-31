@@ -1,4 +1,5 @@
 import "server-only";
+import {javaApiFetch} from "../java-api-request";
 import {contractInput, type CanonicalContract,type Product} from "./engine";
 function config(){
  const key=process.env.BLUE_SPARK_PRICING_KEY||"";
@@ -10,7 +11,7 @@ function config(){
 async function request(path:string,body:unknown){
  const {base,key}=config();
  try{
-  const r=await fetch(base+path,{method:"POST",headers:{"content-type":"application/json","X-Blue-Spark-Pricing-Key":key},body:JSON.stringify(body),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(18000)});
+  const r=await javaApiFetch(base+path,{method:"POST",headers:{"content-type":"application/json","X-Blue-Spark-Pricing-Key":key},body:JSON.stringify(body),cache:"no-store",redirect:"error"},true);
   if(!r.ok){if(r.status===400)throw new Error("Contract schedule was rejected.");throw new Error("Pricing service unavailable.");}
   const raw=await r.text();if(raw.length>150000)throw new Error("Invalid pricing response.");
   return JSON.parse(raw);
