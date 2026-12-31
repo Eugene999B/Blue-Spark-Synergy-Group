@@ -1,3 +1,4 @@
+import {launchReadiness} from "../../../../lib/control/launch-readiness";
 import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
 import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
 import {containsSyntheticId} from "../../../../lib/control/test-data";
@@ -83,11 +84,16 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
+  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="launch-readiness"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
       if(name==="support"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(publicSupportView(state,staff,permissionsOf(state,staff)));}
+      if(name==="launch-readiness"){
+       if(!staff||staff.mustChangePassword||staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
+       let pricingConfigured=false;try{const url=new URL(process.env.BLUE_SPARK_PRICING_URL||"");pricingConfigured=/^[a-f0-9]{64}$/.test(process.env.BLUE_SPARK_PRICING_KEY||"")&&url.protocol==="http:"&&url.hostname.endsWith(".railway.internal")&&!url.username&&!url.password&&url.pathname==="/"&&!url.search&&!url.hash;}catch{}
+       return json(launchReadiness(state,staff,{customerData:process.env.REAL_CUSTOMER_DATA_ENABLED==="true",recording:postingAllowed(),staffSms:staffSmsConfigured(),customerSms:customerSmsConfigured(),noticeSms:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true",kycEvidence:process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED==="true",pricingConfigured,workerConfigured:!!process.env.BLUE_SPARK_SMS_AUTOMATION_KEY,manualPosting:process.env.FINANCIAL_POSTING_ENABLED==="true",now:Date.now()}));
+      }
       if(name==="sms-alerts"){if(!staff||staff.mustChangePassword||staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);return json({...alertView(state,staff,Date.now()),gatewayReady:staffSmsConfigured()&&process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&state.smsPolicy?.senderApproved===true,customerReady:customerSmsConfigured()&&state.smsPolicy?.senderApproved===true,senderId:process.env.BLUE_SPARK_ARKESEL_SENDER_ID||"",workerConfigured:!!process.env.BLUE_SPARK_SMS_AUTOMATION_KEY});}
       if(name==="sms-centre"){if(!staff||staff.mustChangePassword||staff.roleId!=="super")return json({error:"Administrator access required."},403);return json({...smsCentreView(state,staff,process.env.REAL_CUSTOMER_DATA_ENABLED==="true",Date.now()),noticeEnabled:process.env.BLUE_SPARK_NOTICE_SMS_ENABLED==="true"&&staffSmsConfigured()&&state.smsPolicy?.senderApproved===true});}
       if(name==="accounting/statements"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);const params=new URL(request.url).searchParams;return json(financialReport(state,staff,permissionsOf(state,staff),String(params.get("from")||""),String(params.get("to")||"")));}
@@ -99,7 +105,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       const viewer = { testDataPresent:!!state.syntheticTestData, id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
       if (staff.mustChangePassword) return json({ ready, viewer });
       const p=permissionsOf(state,staff), services=staffPortalView(state,staff,p);
-      return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length,publicEnquiries:canSupport(p)?publicSupportView(state,staff,p).tickets.filter(t=>t.status!=="resolved").length:0}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"?smsRows(state):[] });
+      return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length,publicEnquiries:canSupport(p)?publicSupportView(state,staff,p).tickets.filter(t=>t.status!=="resolved").length:0}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"&&new URL(request.url).searchParams.get("smsHistory")==="1"?smsRows(state):[] });
     });
   } catch (error) { return fail(error); }
 }

@@ -17,7 +17,13 @@ export function locked<T>(work: (state: ControlState, vault?:EvidenceVault) => P
     if (process.env.RAILWAY_SERVICE_NAME || process.env.NODE_ENV === "production" && process.env.BLUE_SPARK_LOCAL_TEST !== "true") throw new Error("Institution database is unavailable.");
     const state = await load();
     const previous=new Set(state.audit), before=new Map(state.applications.map(a=>[a.id,a.status]));
-    const result = await work(state);
+    const pending=new Map<string,Buffer>();
+    const fixtureVault=process.env.BLUE_SPARK_LOCAL_TEST==="true"&&process.env.BLUE_SPARK_FIXTURE_TESTS==="true"&&!process.env.RAILWAY_SERVICE_NAME?{
+     put:async(id:string,bytes:Buffer)=>{if(!/^[A-Za-z0-9-]{1,100}$/.test(id)||pending.has(id))throw new Error("Invalid local fixture evidence ID.");pending.set(id,encryptFile(id,bytes));},
+     get:async(id:string)=>{if(!/^[A-Za-z0-9-]{1,100}$/.test(id))throw new Error("Invalid local fixture evidence ID.");return decryptFile(id,pending.get(id)||await readFile(FILE+".vault/"+id));}
+    }:undefined;
+    const result = await work(state,fixtureVault);
+    if(pending.size){await mkdir(FILE+".vault",{recursive:true,mode:0o700});for(const [id,bytes] of pending)await writeFile(FILE+".vault/"+id,bytes,{mode:0o600,flag:"wx"});}
     captureSmsAlerts(state,state.audit.filter(e=>!previous.has(e)),before);
     state.audit=state.audit.slice(0,500);
     await save(state);

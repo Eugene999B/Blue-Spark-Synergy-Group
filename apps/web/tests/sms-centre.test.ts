@@ -16,6 +16,8 @@ test("SMS directory is admin-only, masked, consent and account based",()=>{
  assert.equal(smsCentreView(s,admin,true,now).directory.some(r=>r.kind==="customer"),false);
  customer.smsServiceConsentAt=new Date(now).toISOString();
  s.customerPortal={accounts:[{customerId:customer.id}]} as any;
+ assert.equal(smsCentreView(s,admin,true,now).directory.some(r=>r.kind==="customer"),false);
+ customer.portalPhoneConfirmedAt=new Date(now).toISOString();
  assert.equal(smsCentreView(s,admin,true,now).directory.some(r=>r.kind==="customer"),true);
  assert.equal(smsCentreView(s,admin,false,now).directory.some(r=>r.kind==="customer"),false);
  assert.ok(!JSON.stringify(smsCentreView(s,admin,true,now)).includes(customer.phone));

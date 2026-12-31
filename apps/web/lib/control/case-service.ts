@@ -1,6 +1,6 @@
 import {randomBytes,createHash} from "node:crypto";
 import {accountStatementRevision,cases,completeness,validateProfile,identityHash,evidenceScope,loanScope,parseEvidence,revisionOf,currentTerms,defaultTerms,defaultTermsTitle,type Profile,type TermsVersion,type IssuedDocument} from "./case-files";
-import type {ControlState,Staff,Permission} from "./engine";
+import type {ControlState,Staff,Permission,Application,Customer} from "./engine";
 import type {EvidenceVault} from "./store";
 import {servicingScope,openPlan,accountFor} from "./servicing";
 import {applicationDocument,customerKycDocument,transactionReceipt,accountStatement} from "./documents";
@@ -75,12 +75,24 @@ export async function kycPdf(s:ControlState,staff:Staff,p:Permission[],id:string
 
 export const financialDocumentRevision=accountStatementRevision;
 export async function issueFinancialDocument(s:ControlState,staff:Staff,p:Permission[],id:string,kind:string,transactionId:string,vault?:EvidenceVault){
- const a=servicingScope(s,staff,p,id),storage=requireVault(vault),data=cases(s);if(kind!=="receipt"&&kind!=="statement")throw new Error("Document unavailable.");
+ const a=servicingScope(s,staff,p,id);
+ return issueOwnedFinancialDocument(s,a,staff.id,kind,transactionId,vault,false);
+}
+/** Customer self-service only for an authenticated customer's own confirmed account. */
+export async function issueCustomerFinancialDocument(s:ControlState,c:Customer,id:string,kind:string,transactionId:string,vault?:EvidenceVault){
+ const a=s.applications.find(a=>a.id===id&&a.customerId===c.id&&a.branchId===c.branchId),ac=accountFor(s,id);
+ if(!a||!ac||ac.customerId!==c.id||ac.branchId!==c.branchId||!c.active||c.portalBlocked||c.id.startsWith("bs-test-v1-")||id.startsWith("bs-test-v1-")||ac.id.startsWith("bs-test-v1-"))throw new Error("Document unavailable.");
+ // Customers may generate only their own posted payment receipt / correction or current statement.
+ if(kind==="receipt"){const t=s.servicing?.transactions.find(t=>t.id===transactionId&&t.applicationId===id&&t.status==="posted"&&t.branchId===c.branchId);if(!t||t.id.startsWith("bs-test-v1-")||!(t.kind==="payment"||t.kind==="reversal"&&s.servicing?.transactions.some(o=>o.id===t.reversesId&&o.applicationId===id&&o.kind==="payment")))throw new Error("Document unavailable.");}
+ return issueOwnedFinancialDocument(s,a,c.id,kind,transactionId,vault,true);
+}
+async function issueOwnedFinancialDocument(s:ControlState,a:Application,actorId:string,kind:string,transactionId:string,vault:EvidenceVault|undefined,customer:boolean){
+ const id=a.id,storage=requireVault(vault),data=cases(s);if(kind!=="receipt"&&kind!=="statement")throw new Error("Document unavailable.");
  const t=kind==="receipt"?s.servicing?.transactions.find(t=>t.id===transactionId&&t.applicationId===id&&t.status==="posted"):undefined;
  if(kind==="receipt"&&!t)throw new Error("Only confirmed transactions have receipts.");
  const revision=t?t.id:financialDocumentRevision(s,id),existing=data.issued.find(d=>d.applicationId===id&&d.kind===kind&&d.revision===revision);
- if(existing){audit(s,staff,"document.download",existing.id);return {issued:existing,bytes:await storage.get(existing.id)};}
- const issued:IssuedDocument={id:"BS-"+randomBytes(8).toString("hex").toUpperCase(),token:randomBytes(24).toString("hex"),applicationId:id,customerId:a.customerId,kind,issuedAt:new Date().toISOString(),issuedBy:staff.id,revision,sha256:"",transactionId:t?.id};
- const bytes=Buffer.from(t?await transactionReceipt(s,t,issued):await accountStatement(s,id,issued));issued.sha256=createHash("sha256").update(bytes).digest("hex");await storage.put(issued.id,bytes);data.issued.push(issued);audit(s,staff,"document.issue",issued.id+" "+kind);return {issued,bytes};
+ if(existing){s.audit.unshift({at:new Date().toISOString(),actorId,action:customer?"portal.document_download":"document.download",detail:existing.id});return {issued:existing,bytes:await storage.get(existing.id)};}
+ const issued:IssuedDocument={id:"BS-"+randomBytes(8).toString("hex").toUpperCase(),token:randomBytes(24).toString("hex"),applicationId:id,customerId:a.customerId,kind,issuedAt:new Date().toISOString(),issuedBy:actorId,revision,sha256:"",transactionId:t?.id};
+ const bytes=Buffer.from(t?await transactionReceipt(s,t,issued):await accountStatement(s,id,issued));issued.sha256=createHash("sha256").update(bytes).digest("hex");await storage.put(issued.id,bytes);data.issued.push(issued);s.audit.unshift({at:new Date().toISOString(),actorId,action:customer?"portal.document_issue":"document.issue",detail:issued.id+" "+kind});return {issued,bytes};
 }
 

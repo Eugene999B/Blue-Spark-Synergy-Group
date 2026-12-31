@@ -1,3 +1,4 @@
+import {issueCustomerFinancialDocument} from "../../../lib/control/case-service";
 import {NextResponse} from "next/server";
 import {bridgeKey,validBridge,boundedBody} from "../../../lib/control/customer-bridge";
 import {normalizePhone,assertProductPolicy,type ControlState} from "../../../lib/control/engine";
@@ -69,7 +70,13 @@ export async function POST(req:Request){
   return locked(async (state,vault)=>{
    const c=live(state)?authenticate(state,session,key,now):undefined;if(!c)return json({error:"Sign in again.",clearSession:true},401);
    const p=portal(state);
-   if(action==="document/download"){const file=state.caseData?.issued.find(d=>d.id===input.id&&d.customerId===c.id&&(d.kind==="receipt"||d.kind==="statement"));if(!file||!vault||!customerView(state,c).loanAccounts.some(a=>a.applicationId===file.applicationId&&a.documents.some(d=>d.id===file.id)))return json({error:"Document unavailable."},404);const bytes=await vault.get(file.id);if(bytes.length>5*1024*1024)return json({error:"Document too large."},413);record(state,c.id,"portal.document_download",file.id);return json({content:bytes.toString("base64"),filename:file.id+".pdf"});}
+   if(action==="document/issue"){
+    if(!limitPortal(p,digest(key,"document:"+c.id),now,15,3600000))return json({error:"Document request limit reached. Try again later."},429);
+    const {issued,bytes}=await issueCustomerFinancialDocument(state,c,String(input.applicationId||""),String(input.kind||""),String(input.transactionId||""),vault);
+    if(bytes.length>5*1024*1024)return json({error:"Document too large."},413);
+    return json({content:bytes.toString("base64"),filename:issued.id+".pdf",viewer:customerView(state,c)});
+   }
+   if(action==="document/download"){if(!limitPortal(p,digest(key,"document:"+c.id),now,15,3600000))return json({error:"Document request limit reached. Try again later."},429);const file=state.caseData?.issued.find(d=>d.id===input.id&&d.customerId===c.id&&(d.kind==="receipt"||d.kind==="statement"));if(!file||!vault||!customerView(state,c).loanAccounts.some(a=>a.applicationId===file.applicationId&&a.documents.some(d=>d.id===file.id)))return json({error:"Document unavailable."},404);const bytes=await vault.get(file.id);if(bytes.length>5*1024*1024)return json({error:"Document too large."},413);record(state,c.id,"portal.document_download",file.id);return json({content:bytes.toString("base64"),filename:file.id+".pdf"});}
    if(action==="kyc/request"){if(input.consent!==true)return json({error:"Consent is required."},400);requestKyc(state,c);}
    else if(action==="loan/request"){if(input.productId){const product=state.products.find(p=>p.id===input.productId&&p.status==="approved"&&p.pricingVerified&&!p.id.startsWith("bs-test-v1-"));if(!product)throw new Error("Choose a current product.");assertProductPolicy(state,product);}requestLoan(state,c,input);}
    else if(action==="loan/withdraw"){const r=p.requests.find(r=>r.id===input.id&&r.customerId===c.id&&["new","needs_info","reviewing"].includes(r.status));if(!r)return json({error:"Request cannot be withdrawn."},409);r.status="withdrawn";record(state,c.id,"portal.loan_withdraw",r.id);}

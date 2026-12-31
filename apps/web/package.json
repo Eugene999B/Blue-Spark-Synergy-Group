@@ -11,7 +11,7 @@
     "test:seo": "node --experimental-strip-types --test tests/search-policy.test.ts",
     "test:exports": "node tests/exports-smoke.mjs",
     "test:navigation": "node tests/navigation-smoke.mjs",
-    "test:control": "node --experimental-strip-types --test tests/control-plane.test.ts tests/reporting.test.ts tests/customer-portal.test.ts tests/sms-centre.test.ts tests/sms-alerts.test.ts tests/case-files.test.ts tests/servicing.test.ts tests/synthetic-data.test.ts tests/public-support.test.ts tests/audit-hardening.test.ts tests/cold-start-and-profile-cache.test.ts"
+    "test:control": "node --experimental-strip-types --test tests/control-plane.test.ts tests/reporting.test.ts tests/customer-portal.test.ts tests/sms-centre.test.ts tests/sms-alerts.test.ts tests/case-files.test.ts tests/servicing.test.ts tests/synthetic-data.test.ts tests/public-support.test.ts tests/audit-hardening.test.ts tests/cold-start-and-profile-cache.test.ts tests/launch-readiness.test.ts"
   },
   "dependencies": {
     "jose": "6.1.0",

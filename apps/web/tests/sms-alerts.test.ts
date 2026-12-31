@@ -8,7 +8,7 @@ function fixture(){
  const admin=addFirstAdministrator(s,{name:"Test Admin",phone:"0244000001",password:"Strong-Example-123"},"hash");
  const officer=(branchId:string,phone:string)=>{const st=createStaff(s,admin.id,{name:"Test Manager "+branchId,phone,roleId:"manager",branchId,password:"Strong-Example-123"},"hash");st.mustChangePassword=false;return st;};
  const a=officer("a","0244000002"),b=officer("b","0244000003");const c=createCustomer(s,admin.id,{name:"Test Customer",phone:"0244000091",branchId:"a"});
- s.customerPortal={enabled:true,accounts:[{customerId:c.id}]} as any;c.smsServiceConsentAt=new Date(now).toISOString();
+ s.customerPortal={enabled:true,accounts:[{customerId:c.id}]} as any;c.smsServiceConsentAt=new Date(now).toISOString();c.portalPhoneConfirmedAt=new Date(now).toISOString();
  return {s,admin,a,b,c};
 }
 test("all alert rules start disabled, require recipients and super role; credentials never returned",()=>{
@@ -50,4 +50,13 @@ test("security notices remain scoped and configuration revision cancels queued r
  captureSmsAlerts(s,[{at:new Date(now).toISOString(),actorId:a.id,action:"staff.lockout",detail:"Too many attempts"}],new Map(),now);
  assert.deepEqual(new Set(alertData(s).jobs.map(j=>j.key)),new Set(["staff:"+a.id,"staff:"+admin.id]));
  saveAlertRule(s,admin,{id:"lockout",enabled:true,roles:["super"]},now+1);assert.ok(alertData(s).jobs.every(j=>j.status==="skipped"));
+});
+test("daily rules use half-hour boundaries, avoid quiet hours and surface later security conflicts",()=>{
+ const {s,admin}=fixture();
+ assert.throws(()=>saveAlertRule(s,admin,{id:"closing",enabled:true,roles:["manager"],time:"16:15"},now),/half-hour/);
+ assert.throws(()=>saveAlertRule(s,admin,{id:"closing",enabled:true,roles:["manager"],time:"23:00"},now),/quiet hours/);
+ saveAlertRule(s,admin,{id:"closing",enabled:true,roles:["manager"],time:"17:30"},now-3600000);
+ s.security.quietHourStart=17;s.security.quietHourEnd=7;
+ assert.equal(alertView(s,admin,now).rules.find(r=>r.id==="closing")?.scheduleConflict,true);
+ scheduleSmsAlerts(s,now);assert.equal(alertData(s).jobs.length,0);
 });

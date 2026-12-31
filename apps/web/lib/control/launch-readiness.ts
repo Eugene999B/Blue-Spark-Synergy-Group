@@ -1,0 +1,51 @@
+import {canOriginate,permissionsOf,productMatchesPolicy,servicingPolicyReady,validStaffAssignment,type ControlState,type Staff} from "./engine.ts";
+type Status="ready"|"attention"|"blocked";
+export type ReadinessCheck={id:string;group:string;title:string;status:Status;detail:string;href?:string;action?:string};
+export type ReadinessFlags={customerData:boolean;recording:boolean;staffSms:boolean;customerSms:boolean;noticeSms:boolean;kycEvidence:boolean;pricingConfigured:boolean;workerConfigured:boolean;manualPosting:boolean;now:number};
+const real=(id:string|undefined|null)=>!!id&&!id.startsWith("bs-test-v1-");
+export function launchReadiness(s:ControlState,viewer:Staff,f:ReadinessFlags){
+ if(viewer.roleId!=="super"||viewer.branchId!==null||!validStaffAssignment(s,viewer)||viewer.mustChangePassword)throw new Error("Super Administrator access required.");
+ const checks:ReadinessCheck[]=[];
+ const add=(id:string,group:string,title:string,status:Status,detail:string,href?:string,action?:string)=>checks.push({id,group,title,status,detail,href,action});
+ const staff=s.staff.filter(st=>real(st.id)&&validStaffAssignment(s,st)&&!st.mustChangePassword);
+ const branches=s.branches.filter(b=>real(b.id)&&b.active),policy=s.businessPolicies.find(p=>real(p.id)&&p.status==="approved");
+ const products=s.products.filter(p=>real(p.id)&&p.status==="approved"&&p.pricingVerified&&productMatchesPolicy(p,policy)&&servicingPolicyReady(p));
+ const can=(st:Staff,p:string)=>permissionsOf(s,st).some(q=>q===p);
+ // A real branch needs separate people for originator, reviewer, cashier and finance confirmation.
+ const branchRows=branches.map(b=>{
+  const scoped=staff.filter(st=>st.branchId===b.id||st.branchId===null&&can(st,"scope.all"));
+  const originators=scoped.filter(st=>canOriginate(st.roleId,permissionsOf(s,st)));
+  const reviewers=scoped.filter(st=>st.roleId!=="super"&&can(st,"lending.branch_review")&&!can(st,"lending.originate"));
+  const cashiers=scoped.filter(st=>can(st,"lending.disburse")&&can(st,"lending.collect"));
+  const finance=scoped.filter(st=>can(st,"finance.review")&&can(st,"finance.read"));
+  const lending=originators.some(o=>reviewers.some(r=>r.id!==o.id));
+  const transaction=cashiers.some(m=>finance.some(c=>c.id!==m.id));
+  return {id:b.id,name:b.name,lending,transaction,originators:originators.length,reviewers:reviewers.length,cashiers:cashiers.length,finance:finance.length};
+ });
+ const head=staff.some(st=>st.roleId!=="super"&&st.branchId===null&&can(st,"lending.head_office"));
+ const kycReview=staff.some(st=>st.roleId!=="super"&&(can(st,"customers.write")||can(st,"lending.branch_review")||can(st,"lending.head_office")));
+ const t=s.caseData?.terms||[],terms=t.some(x=>x.version>0&&x.text.length>=300&&real(x.publishedBy));
+ const map=s.servicing?.mapping;
+ const fields=[["cash","ASSET"],["principal","ASSET"],["interest","INCOME"],["fee","INCOME"],["collateral","LIABILITY"]] as const;
+ const mapped=!!map&&new Set(fields.map(([k])=>map[k])).size===5&&fields.every(([k,type])=>real(map[k])&&s.ledgerAccounts?.some(a=>a.id===map[k]&&a.active&&a.type===type));
+ const realSynthetic=!!s.syntheticTestData||s.customers.some(c=>!real(c.id))||s.applications.some(a=>!real(a.id));
+ const userSupport=!!(s.organization.supportPhone||s.organization.phone||s.organization.supportEmail||s.organization.publicEmail||s.organization.whatsapp)&&s.organization.publishContact===true;
+ add("test-records","Launch controls","Production test records",realSynthetic?"blocked":"ready",realSynthetic?"Fictional records remain visible in reports. Remove only the marked cohort after management authorizes cleanup.":"No marked customer or loan fixtures found.",undefined,"Remove only after final test sign-off");
+ add("institution","Launch controls","Company & published contacts",userSupport?"ready":"attention",userSupport?"Public contact details are configured.":"Publish real support contacts, operating hours and the company identity.","/settings?tab=organization","Company settings");
+ add("branches","People & access","Active real branches",branches.length?"ready":"blocked",branches.length+" real active branch(es). Synthetic branches do not qualify.","/settings?tab=branches","Manage branches");
+ add("staff","People & access","Independent approval & payment roles",branches.length&&branchRows.every(b=>b.lending&&b.transaction)&&head&&kycReview?"ready":"blocked",branchRows.length?branchRows.filter(b=>b.lending&&b.transaction).length+" / "+branchRows.length+" branches have distinct loan reviewers and transaction checkers."+(head?"":" Independent Head Office approver missing.")+(kycReview?"":" Independent KYC reviewer missing."):"Create a real branch and assign genuine staff first.","/settings?tab=staff","Manage staff");
+ add("policy","Lending & verification","Approved business lending policy",policy?"ready":"blocked",policy?"Approved policy v"+policy.version+" is available.":"A real institution policy must be independently approved.","/settings?tab=business-policy","Business policy");
+ add("products","Lending & verification","Validated loan products",products.length?"ready":"blocked",products.length+" real approved product(s) with verified schedules and supported servicing terms.","/settings?tab=products","Products and rates");
+ add("pricing","Lending & verification","Private pricing service",f.pricingConfigured?"ready":"blocked",f.pricingConfigured?"Private pricing connection configured; a live contract quote still needs verification.":"Private authoritative pricing configuration is missing.","/operations?new=1","Loan creation");
+ add("terms","Lending & verification","Approved agreement text",terms?"ready":"blocked",terms?"Versioned agreement terms are published. Legal and auditor review remains required.":"Publish reviewed real loan agreement terms.","/settings?tab=terms","Agreement terms");
+ add("kyc","Lending & verification","Authorized biometric result evidence",f.kycEvidence?"attention":"blocked",f.kycEvidence?"Evidence recording enabled. Verify the authorized provider and process before release.":"Authorized verification evidence is not commissioned. Customer data capture is not biometric verification.","/settings?tab=customer-services","Identity review");
+ add("mapping","Financial controls","Loan accounting mapping",mapped?"ready":"blocked",mapped?"Five distinct real active accounts are mapped. Confirm opening balances with the accountant.":"Configure cash, principal, interest, fee and collateral accounts.","/settings?tab=loan-accounts","Loan accounting mapping");
+ add("recording","Financial controls","External loan recording",f.recording?"ready":"blocked",f.recording?"Independent external-record confirmation is enabled. This software does not transfer money.":"External transaction confirmation is disabled.","/settings?tab=payments","Payment register");
+ add("manual-journal","Financial controls","General ledger posting",f.manualPosting?"attention":"ready",f.manualPosting?"Manual journal posting is enabled; review authorization and opening balances.":"Manual posting remains disabled. Loan recording is separately controlled.","/settings?tab=journals","Manual journals");
+ add("portal","Customer & communications","Customer account access",f.customerData&&s.customerPortal?.enabled?"ready":"blocked",f.customerData&&s.customerPortal?.enabled?"Customer account access is enabled.":"Enable the authorized onboarding and portal settings.","/settings?tab=customer-access","Customer access");
+ add("sms","Customer & communications","SMS credentials and sender policy",f.staffSms&&f.customerSms&&s.smsPolicy?.senderApproved?"attention":"blocked",f.staffSms&&f.customerSms&&s.smsPolicy?.senderApproved?"The gateway is configured and the sender approved in settings; live delivery must still be tested.":"Configure and confirm BlueSparkSG staff and customer SMS.","/settings?tab=sms","SMS centre");
+ const last=s.smsAlerts?.lastRunAt||0,workerFresh=f.workerConfigured&&last>f.now-75*60000;
+ const enabledRules=Object.values(s.smsAlerts?.rules||{}).filter(r=>r.enabled).length;
+ add("scheduler","Customer & communications","Automated SMS scheduler",workerFresh&&f.noticeSms?"ready":"attention",workerFresh?enabledRules+" rules enabled; scheduler checked in recently.":"No recent authenticated scheduler check. Keep alert rules off until deployment and credentials are verified.","/settings?tab=sms-alerts","SMS notifications");
+ return {checkedAt:f.now,checks,branchRows,summary:{ready:checks.filter(c=>c.status==="ready").length,attention:checks.filter(c=>c.status==="attention").length,blocked:checks.filter(c=>c.status==="blocked").length},manual:["Management and auditor approve actual interest, fees, collection and refund policies and agreement text.","Confirm authorized identity verification access and two-person loan and transaction decisions.","Test SMS delivery using an authorized test phone, and independently check a real-service quote and a controlled receipt before operational use.","Verify recent backups and a recovery exercise; remove test records only with explicit authorization."]};
+}

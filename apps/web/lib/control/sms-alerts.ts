@@ -1,4 +1,5 @@
-import type {AuditEvent,ControlState,Staff,Permission} from "./engine";
+import {validStaffAssignment,type AuditEvent,type ControlState,type Staff,type Permission} from "./engine.ts";
+import {accountBound} from "./customer-portal.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {eligibleRecipients,inQuietHours,maskedPhone,smsCentre,type SmsOutcome} from "./sms-centre.ts";
 import {accountMetrics,activePayment} from "./loan-metrics.ts";
@@ -44,7 +45,7 @@ const defaultTime=(id:string)=>id==="closing"?"17:30":"09:00";
 const defaults=(id:string):AlertRule=>({id,enabled:false,roles:[],staffIds:[],customer:false,time:defaultTime(id),revision:"",enabledAt:0});
 const definition=(id:string)=>ALERT_RULES.find(d=>d.id===id);
 function authorize(staff:Staff){if(staff.roleId!=="super"||staff.branchId!==null||staff.status!=="active"||staff.mustChangePassword)throw new Error("Super Administrator access required.");}
-function permissible(s:ControlState,staff:Staff,d:RuleDefinition){return !synthetic(staff.id)&&staff.status==="active"&&!staff.mustChangePassword&&d.permissions.some(p=>s.roles.find(r=>r.id===staff.roleId)?.permissions.includes(p));}
+function permissible(s:ControlState,staff:Staff,d:RuleDefinition){return !synthetic(staff.id)&&validStaffAssignment(s,staff)&&!staff.mustChangePassword&&d.permissions.some(p=>s.roles.find(r=>r.id===staff.roleId)?.permissions.includes(p));}
 const allScope=(s:ControlState,staff:Staff)=>staff.branchId===null&&!!s.roles.find(r=>r.id===staff.roleId)?.permissions.includes("scope.all");
 export function saveAlertRule(s:ControlState,staff:Staff,input:Record<string,unknown>,now:number){
  authorize(staff);const d=definition(String(input.id));if(!d)throw new Error("Unknown alert.");
@@ -52,6 +53,7 @@ export function saveAlertRule(s:ControlState,staff:Staff,input:Record<string,unk
  if(roles.some(id=>!s.roles.some(r=>r.id===id&&!synthetic(r.id)&&d.permissions.some(p=>r.permissions.includes(p))))||staffIds.some(id=>!s.staff.some(st=>st.id===id&&permissible(s,st,d))))throw new Error("Choose eligible staff roles and active recipients.");
  const time=String(input.time||defaultTime(d.id));if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw new Error("Choose a valid Ghana time.");
  const customer=d.customer===true&&input.customer===true,enabled=input.enabled===true;
+ if(d.daily&&enabled){if(!/:(00|30)$/.test(time))throw new Error("Choose a half-hour scheduled time (00 or 30 minutes).");const scheduled=Date.parse(day(now)+"T"+time+":00Z");if(inQuietHours(s,scheduled))throw new Error("Choose a time outside company quiet hours in Security settings.");}
  if(enabled&&!(roles.length||staffIds.length||customer))throw new Error("Select at least one eligible recipient before enabling.");
  const data=alertData(s),old=data.rules[d.id]||defaults(d.id);
  if(old.enabled===enabled&&old.customer===customer&&old.time===time&&[...old.roles].sort().join()===roles.sort().join()&&[...old.staffIds].sort().join()===staffIds.sort().join())return;
@@ -62,7 +64,7 @@ export function saveAlertRule(s:ControlState,staff:Staff,input:Record<string,unk
 function recipients(s:ControlState,d:RuleDefinition,r:AlertRule,branchId:string|null,customerId?:string,daily=false){
  return eligibleRecipients(s,true).filter(rec=>{
   if(synthetic(rec.key)||synthetic(rec.branchId))return false;
-  if(rec.kind==="customer")return r.customer&&!!customerId&&rec.key==="customer:"+customerId&&s.customerPortal?.enabled===true;
+  if(rec.kind==="customer"){const c=s.customers.find(c=>c.id===customerId);return r.customer&&!!c&&accountBound(s,c)&&rec.key==="customer:"+customerId&&s.customerPortal?.enabled===true;}
   const staff=s.staff.find(st=>rec.key==="staff:"+st.id);if(!staff||!permissible(s,staff,d)||!(r.roles.includes(staff.roleId)||r.staffIds.includes(staff.id)))return false;
   return daily||allScope(s,staff)||branchId!==null&&staff.branchId===branchId;
  });
@@ -131,7 +133,7 @@ export function scheduleSmsAlerts(s:ControlState,now:number){
  if(!s.smsPolicy?.senderApproved)return;
  for(const d of ALERT_RULES.filter(d=>d.daily)){
   const r=data.rules[d.id];if(!r?.enabled||r.time>clock||data.days[d.id]===today||now<r.enabledAt)continue;
-  if(inQuietHours(s,now))continue;
+  if(inQuietHours(s,now)||inQuietHours(s,Date.parse(today+"T"+r.time+":00Z")))continue;
   data.days[d.id]=today;
   if(d.customer){
    if(!r.customer)continue;
@@ -161,6 +163,7 @@ export function reserveAlertBatch(s:ControlState,now:number,configured:boolean,c
   const d=definition(j.ruleId),r=data.rules[j.ruleId],c=j.key.startsWith("customer:")?j.key.slice(9):undefined;
   const rec=d&&r?.enabled&&r.revision===j.revision&&(!c||customerConfigured)?recipients(s,d,r,j.branchId,c,!!d.daily&&!d.customer).find(x=>x.key===j.key&&hash(x.phone)===j.phoneHash):undefined;
   if(!rec){j.status="skipped";j.updatedAt=now;j.reason="Recipient, policy, phone or consent changed.";continue;}
+   if(c&&(j.ruleId==="due"||j.ruleId==="overdue")){const due=(s.servicing?.accounts||[]).filter(a=>a.customerId===c&&!synthetic(a.id)&&!synthetic(a.branchId)).some(a=>{const m=accountMetrics(a,day(now));return j.ruleId==="due"?m.dueToday>0:m.daysPastDue>0;});if(!due){j.status="skipped";j.updatedAt=now;j.reason="The customer no longer has a matching unpaid instalment.";continue;}}
   j.status="sending";j.updatedAt=now;data.dispatches.push(now);manual.dispatches.push(now);batch.push({id:j.id,phone:rec.phone,message:j.message});
  }
  return batch;
@@ -169,6 +172,6 @@ export function finishAlertBatch(s:ControlState,outcomes:{id:string;outcome:SmsO
  for(const {id,outcome} of outcomes){const j=s.smsAlerts?.jobs.find(x=>x.id===id&&x.status==="sending");if(j){j.status=outcome.status;j.reason=outcome.reason;j.providerId=outcome.providerId;j.updatedAt=now;}}
 }
 export function alertView(s:ControlState,staff:Staff,now:number){
- authorize(staff);const data=s.smsAlerts;
- return {rules:ALERT_RULES.map(d=>({...d,config:data?.rules[d.id]||defaults(d.id),roles:s.roles.filter(r=>!synthetic(r.id)&&d.permissions.some(p=>r.permissions.includes(p))).map(r=>({id:r.id,name:r.name})),staff:s.staff.filter(st=>permissible(s,st,d)&&eligibleRecipients(s,false).some(rec=>rec.key==="staff:"+st.id)).map(st=>({id:st.id,name:st.name,role:s.roles.find(r=>r.id===st.roleId)?.name||"",branch:s.branches.find(b=>b.id===st.branchId)?.name||"Head Office",phone:maskedPhone(st.phone)}))})),history:(data?.jobs||[]).slice(0,300).map(({phoneHash,key,revision,...j})=>j),counts:{queued:(data?.jobs||[]).filter(j=>j.status==="queued"||j.status==="sending").length,accepted:(data?.jobs||[]).filter(j=>j.status==="accepted").length,attention:(data?.jobs||[]).filter(j=>j.status==="rejected"||j.status==="unknown").length,today:(data?.dispatches||[]).filter(t=>day(t)===day(now)).length},lastRunAt:data?.lastRunAt||null,quiet:inQuietHours(s,now),quietHours:{start:s.security.quietHourStart,end:s.security.quietHourEnd}};
+ authorize(staff);const data=s.smsAlerts,eligibleStaff=new Set(eligibleRecipients(s,false).map(rec=>rec.key));
+ return {rules:ALERT_RULES.map(d=>({...d,config:data?.rules[d.id]||defaults(d.id),scheduleConflict:!!d.daily&&!!data?.rules[d.id]?.enabled&&inQuietHours(s,Date.parse(day(now)+"T"+data.rules[d.id].time+":00Z")),roles:s.roles.filter(r=>!synthetic(r.id)&&d.permissions.some(p=>r.permissions.includes(p))).map(r=>({id:r.id,name:r.name})),staff:s.staff.filter(st=>permissible(s,st,d)&&eligibleStaff.has("staff:"+st.id)).map(st=>({id:st.id,name:st.name,role:s.roles.find(r=>r.id===st.roleId)?.name||"",branch:s.branches.find(b=>b.id===st.branchId)?.name||"Head Office",phone:maskedPhone(st.phone)}))})),history:(data?.jobs||[]).slice(0,300).map(({phoneHash,key,revision,...j})=>j),counts:{queued:(data?.jobs||[]).filter(j=>j.status==="queued"||j.status==="sending").length,accepted:(data?.jobs||[]).filter(j=>j.status==="accepted").length,attention:(data?.jobs||[]).filter(j=>j.status==="rejected"||j.status==="unknown").length,today:(data?.dispatches||[]).filter(t=>day(t)===day(now)).length},lastRunAt:data?.lastRunAt||null,quiet:inQuietHours(s,now),quietHours:{start:s.security.quietHourStart,end:s.security.quietHourEnd}};
 }
