@@ -8,15 +8,21 @@ export type LedgerAccount={id:string;code:string;name:string;type:"ASSET"|"LIABI
 export type SmsPolicy={senderApproved:boolean};
 export function reportingAllowed(p:readonly string[]){return p.some(x=>["finance.read","reports.branch","reports.all"].includes(x));}
 export function scopeFor(viewer:Staff,p:readonly string[]){return (branchId:string|null)=>p.includes("scope.all")&&viewer.branchId===null||viewer.branchId!==null&&viewer.branchId===branchId;}
-export function smsRows(state:ControlState){
+export type SmsHistoryRow={id:string;kind:string;phone:string;issuedAt:number;expiresAt:number|null;status:string;providerId?:string;reason?:string};
+export function smsRows(state:ControlState):SmsHistoryRow[]{
  const mask=(phone:string)=>phone.slice(0,6)+"****"+phone.slice(-3);
  const status=(s:string,expires:number)=>expires<=Date.now()&&["sending","sent"].includes(s)?"expired":s;
  const invitations=state.invites.filter(i=>i.status!=="revoked").map(i=>({id:i.id,kind:"Invitation",phone:mask(i.phone),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
+ const activation=state.invites.filter(i=>i.status!=="revoked").flatMap(i=>{
+  const history:SmsHistoryRow[]=(i.otpHistory||[]).map(d=>({id:d.id,kind:"Account activation code",phone:mask(i.phone),issuedAt:d.issuedAt,expiresAt:d.expiresAt,status:d.status==="accepted"?"sent":d.status,providerId:d.providerId,reason:d.reason}));
+  if(i.otp&&!history.some(d=>d.id===i.otp!.id))history.push({id:i.otp.id,kind:"Account activation code",phone:mask(i.phone),issuedAt:i.otp.issuedAt,expiresAt:i.otp.expiresAt,status:i.otp.status});
+  return history;
+ });
  const recoveries=state.recoveries.map(i=>({id:i.id,kind:"Password recovery",phone:mask(state.staff.find(s=>s.id===i.staffId)?.phone||""),issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:status(i.status,i.expiresAt)}));
  const otp=(state.customerPortal?.challenges||[]).map(c=>({id:c.id,kind:c.intent==="reset"?"Customer PIN recovery":"Customer verification",phone:mask(c.phone),issuedAt:c.issuedAt,expiresAt:c.expiresAt,status:c.status==="used"||c.status==="verified"?"verified":status(c.status,c.expiresAt)}));
  const notices=(state.smsCentre?.campaigns||[]).flatMap(c=>c.recipients.map(r=>({id:c.id+":"+r.key,kind:"Service notice",phone:mask(r.phone),issuedAt:r.updatedAt,expiresAt:null,status:r.status})));
  const alerts=(state.smsAlerts?.jobs||[]).map(j=>({id:j.id,kind:"Automated notice",phone:j.phoneMasked,issuedAt:j.updatedAt,expiresAt:null,status:j.status}));
- return [...invitations,...recoveries,...otp,...notices,...alerts].sort((a,b)=>b.issuedAt-a.issuedAt);
+ return [...invitations,...activation,...recoveries,...otp,...notices,...alerts].sort((a,b)=>b.issuedAt-a.issuedAt);
 }
 export function reportFor(state:ControlState,viewer:Staff,p:readonly string[]){
  const scope=scopeFor(viewer,p), full=reportingAllowed(p), operations=p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x));

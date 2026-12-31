@@ -1,6 +1,6 @@
 import {shareholderView,hasShareholding,percentageBps,recordSharePosition,prepareDistribution,reviewDistribution,recordDistributionPayment} from "../../../../lib/control/shares";
 import {consumeStaffInviteQuota} from "../../../../lib/control/staff-invite-privacy";
-import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp,staffInvitationContext,staffInvitationPhone} from "../../../../lib/control/staff-invitation";
+import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp,staffInvitationContext,staffInvitationPhone,resumeInviteOtp,InviteOtpRetryError} from "../../../../lib/control/staff-invitation";
 import {launchReadiness} from "../../../../lib/control/launch-readiness";
 import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
 import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
@@ -201,10 +201,23 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       limit("invite-otp:"+clientSource(request));const token=String(body.token||""),phone=String(body.phone||""),password=String(body.password||"");
       if(!/^[a-f0-9]{64}$/.test(token)||password!==String(body.confirmPassword||"")||password.length<12||password.length>200)return json({error:"Check your invitation and matching passwords."},400);
       const hash=createHash("sha256").update(token).digest("hex"),now=Date.now(),profile=inviteProfile(body,now),code=invitationCode(),key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");
-      const reservation=await locked(state=>{if(!state.smsPolicy?.senderApproved)throw Error("Sender approval is required.");return reserveInviteOtp(state,hash,staffInvitationPhone(state,hash,now,phone),profile,password,code,key,now);});
-      const sent=await sendStaffInvitationOtp(reservation.phone,code);
-      const ok=await locked(state=>finishInviteOtp(state,reservation.inviteId,reservation.id,sent,Date.now()));
-      return ok?json({challengeId:reservation.id,expiresAt:reservation.expiresAt}):json({error:"Verification SMS was not accepted. Wait and try again."},502);
+      try{
+        const prepared=await locked(state=>{
+          if(!state.smsPolicy?.senderApproved)throw Error("Sender approval is required.");
+          const assigned=staffInvitationPhone(state,hash,now,phone);
+          const existing=body.resend!==true?resumeInviteOtp(state,hash,assigned,profile,password,key,now):null;
+          return existing?{existing}:{reservation:reserveInviteOtp(state,hash,assigned,profile,password,code,key,now)};
+        });
+        if("existing" in prepared&&prepared.existing)return json({...prepared.existing,serverNow:Date.now()});
+        const reservation=prepared.reservation!;
+        const outcome=await sendStaffInvitationOtp(reservation.phone,code);
+        const ok=await locked(state=>finishInviteOtp(state,reservation.inviteId,reservation.id,outcome,Date.now()));
+        const timing={retryAt:reservation.retryAt,sendsRemaining:reservation.sendsRemaining,serverNow:Date.now()};
+        return ok?json({challengeId:reservation.id,expiresAt:reservation.expiresAt,delivery:outcome.status,...timing}):json({error:outcome.status==="rejected"?"Verification SMS was rejected by the gateway. Wait before trying again.":"This code is no longer active. Contact your administrator.",challengeInvalidated:true,...timing},502);
+      }catch(e){
+        if(e instanceof InviteOtpRetryError)return json({error:e.message,retryAt:e.retryAt,sendsRemaining:e.sendsRemaining,serverNow:Date.now()},429);
+        throw e;
+      }
     }
     if(name==="staff/invite/accept"||name==="staff/recovery/accept"){
       const source=clientSource(request);

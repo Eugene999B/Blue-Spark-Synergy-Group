@@ -1,8 +1,12 @@
 import {createHmac,randomInt,randomUUID,timingSafeEqual} from "node:crypto";
 import type {ControlState,StaffInvite} from "./engine";
 import {normalizePhone,checkPassword} from "./engine.ts";
+import type {SmsGatewayOutcome} from "./staff-sms-delivery";
 export type InviteProfile={name:string;dateOfBirth:string;email?:string};
-export type InviteOtp={id:string;digest:string;profileDigest:string;issuedAt:number;expiresAt:number;attempts:number;sends:number;status:"sending"|"sent"|"failed"|"verified"};
+export type InviteOtp={id:string;digest:string;profileDigest:string;issuedAt:number;expiresAt:number;attempts:number;sends:number;status:"sending"|"sent"|"failed"|"verified"|"unknown"};
+export type InviteOtpDelivery={id:string;issuedAt:number;expiresAt:number;status:SmsGatewayOutcome["status"]|"verified";providerId?:string;reason?:string};
+const resendDelay=60_000,maxSends=3;
+export class InviteOtpRetryError extends Error{readonly retryAt:number;readonly sendsRemaining:number;constructor(message:string,retryAt:number,sendsRemaining:number){super(message);this.retryAt=retryAt;this.sendsRemaining=sendsRemaining;}}
 const mac=(key:Buffer,value:string)=>createHmac("sha256",key).update(value).digest("hex");
 const equal=(a:string,b:string)=>a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export function inviteProfile(input:Record<string,unknown>,now:number):InviteProfile{
@@ -39,16 +43,32 @@ export function reserveInviteOtp(s:ControlState,tokenHash:string,phone:string,pr
  if(key.length!==32)throw Error("Phone verification is not configured.");
  const invite=activeInvite(s,tokenHash,phone,now);checkPassword(password,s.security.passwordMinLength);
  if(password.includes(invite.phone.slice(-9)))throw Error("Password must not contain the phone number.");
- if(invite.otp&&((now-invite.otp.issuedAt<60_000)||invite.otp.sends>=3))throw Error("Wait a minute before requesting a new code. Up to three codes per invitation.");
+ if(invite.otp?.sends&&invite.otp.sends>=maxSends)throw new InviteOtpRetryError("All three code requests have been used. If no code arrives, contact your administrator for a new invitation.",0,0);
+ if(invite.otp&&now-invite.otp.issuedAt<resendDelay)throw new InviteOtpRetryError("Wait before requesting a new code.",invite.otp.issuedAt+resendDelay,maxSends-invite.otp.sends);
  const id=randomUUID(),expiresAt=Math.min(now+300_000,invite.expiresAt);
  invite.otp={id,digest:mac(key,JSON.stringify(["staff-invite-otp",tokenHash,id,code])),profileDigest:binding(key,tokenHash,profile,password),issuedAt:now,expiresAt,attempts:0,sends:(invite.otp?.sends||0)+1,status:"sending"};
- return {inviteId:invite.id,id,phone:invite.phone,expiresAt};
+ return {inviteId:invite.id,id,phone:invite.phone,expiresAt,retryAt:now+resendDelay,sendsRemaining:maxSends-invite.otp.sends};
 }
-export function finishInviteOtp(s:ControlState,inviteId:string,id:string,sent:boolean,now:number){const i=s.invites.find(x=>x.id===inviteId),o=i?.otp;if(!i||!o||o.id!==id||o.status!=="sending"||i.status!=="sent")return false;o.status=sent&&now<o.expiresAt?"sent":"failed";if(o.status==="failed")o.digest="";return o.status==="sent";}
+// Re-opening the same link and re-entering identical details can recover a still-valid
+// challenge without spending another SMS credit or invalidating the code in transit.
+export function resumeInviteOtp(s:ControlState,tokenHash:string,phone:string,profile:InviteProfile,password:string,key:Buffer,now:number){
+ const i=activeInvite(s,tokenHash,phone,now),o=i.otp;
+ if(!o||!["sent","unknown"].includes(o.status)||o.expiresAt<=now||o.attempts>=5||key.length!==32||!equal(o.profileDigest,binding(key,tokenHash,profile,password)))return null;
+ return {challengeId:o.id,expiresAt:o.expiresAt,retryAt:o.issuedAt+resendDelay,sendsRemaining:Math.max(0,maxSends-o.sends),delivery:o.status==="unknown"?"unknown":"accepted"};
+}
+export function finishInviteOtp(s:ControlState,inviteId:string,id:string,result:SmsGatewayOutcome|boolean,now:number){
+ const i=s.invites.find(x=>x.id===inviteId),o=i?.otp;
+ if(!i||!o||o.id!==id||o.status!=="sending"||i.status!=="sent")return false;
+ const outcome:SmsGatewayOutcome=typeof result==="boolean"?{status:result?"accepted":"rejected"}:result;
+ i.otpHistory=[...(i.otpHistory||[]),{id:o.id,issuedAt:o.issuedAt,expiresAt:o.expiresAt,...outcome}].slice(-maxSends);
+ o.status=now<o.expiresAt?(outcome.status==="accepted"?"sent":outcome.status==="unknown"?"unknown":"failed"):"failed";
+ if(o.status==="failed"){o.digest="";o.profileDigest="";}
+ return o.status==="sent"||o.status==="unknown";
+}
 export function verifyInviteOtp(s:ControlState,tokenHash:string,phone:string,profile:InviteProfile,password:string,id:string,code:string,key:Buffer,now:number){
  const i=activeInvite(s,tokenHash,phone,now),o=i.otp;
- if(!o||o.id!==id||o.status!=="sent"||o.expiresAt<=now||o.attempts>=5||key.length!==32)return false;
+ if(!o||o.id!==id||!["sent","unknown"].includes(o.status)||o.expiresAt<=now||o.attempts>=5||key.length!==32)return false;
  o.attempts++;
  if(!/^\d{6}$/.test(code)||!equal(o.profileDigest,binding(key,tokenHash,profile,password))||!equal(o.digest,mac(key,JSON.stringify(["staff-invite-otp",tokenHash,id,code]))))return false;
- o.status="verified";o.digest="";o.profileDigest="";return true;
+ o.status="verified";o.digest="";o.profileDigest="";const delivery=i.otpHistory?.find(d=>d.id===o.id);if(delivery)delivery.status="verified";return true;
 }

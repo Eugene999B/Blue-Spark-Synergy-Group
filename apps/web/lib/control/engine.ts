@@ -72,7 +72,7 @@ export interface Application {
   guarantorEvidence?: {name:string; phone:string; consentRef:string; liabilityPesewas:number}[];
 }
 export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted" | "expired";
-export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus; shareBps?:number; shareReference?:string; otp?:import("./staff-invitation.ts").InviteOtp }
+export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus; shareBps?:number; shareReference?:string; otp?:import("./staff-invitation.ts").InviteOtp; otpHistory?:import("./staff-invitation.ts").InviteOtpDelivery[] }
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   shares?:ShareData;

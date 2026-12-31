@@ -132,3 +132,38 @@ test("secure invitation context pre-fills only the assigned phone and OTP cannot
  admin.status="suspended";assert.throws(()=>staffInvitationContext(s,hash,now+2),/invalid or expired/);admin.status="active";
  revokeStaffInvite(s,admin.id,invite.id);assert.throws(()=>staffInvitationContext(s,hash,now+3),/invalid or expired/);
 });
+
+import {resumeInviteOtp,InviteOtpRetryError} from "../lib/control/staff-invitation.ts";
+import {parseSmsGatewayResponse} from "../lib/control/staff-sms-delivery.ts";
+test("gateway response parser retains only safe references for both actual response shapes and distinguishes uncertainty",()=>{
+ assert.deepEqual(parseSmsGatewayResponse(200,{status:"success",data:[{id:"provider-uuid",recipient:"+233244000001",message:"private"}]}),{status:"accepted",providerId:"provider-uuid"});
+ assert.deepEqual(parseSmsGatewayResponse(200,{status:"success",data:{id:"provider-id"}}),{status:"accepted",providerId:"provider-id"});
+ assert.equal(parseSmsGatewayResponse(200,{status:"success",data:{id:"invalid reference"}}).providerId,undefined);
+ assert.equal(parseSmsGatewayResponse(429,null).status,"rejected");
+ assert.equal(parseSmsGatewayResponse(503,null).status,"unknown");
+ assert.equal(parseSmsGatewayResponse(200,{status:"error"}).status,"unknown");
+});
+test("activation retries preserve the valid same-profile challenge, enforce a cooldown and permanent limit, and keep safe delivery references",()=>{
+ const {s,admin}=fixture(),hash="c".repeat(64),profile=inviteProfile({name:"Test Recipient",dateOfBirth:"1990-01-01"},now);
+ const i=reserveStaffInvite(s,admin.id,{phone:"0244000005",roleId:"super",branchId:null},hash,now);
+ finishStaffInvite(s,i.id,true,now+1);
+ const a=reserveInviteOtp(s,hash,i.phone,profile,pw,"314159",key,now+2);
+ assert.equal(a.sendsRemaining,2);
+ assert.equal(finishInviteOtp(s,i.id,a.id,{status:"accepted",providerId:"msg-one"},now+3),true);
+ assert.equal(resumeInviteOtp(s,hash,i.phone,profile,pw,key,now+4)?.challengeId,a.id);
+ assert.equal(resumeInviteOtp(s,hash,i.phone,{...profile,name:"Different Person"},pw,key,now+4),null);
+ assert.throws(()=>reserveInviteOtp(s,hash,i.phone,profile,pw,"111111",key,now+4),e=>e instanceof InviteOtpRetryError&&e.sendsRemaining===2&&e.retryAt===now+60002);
+ const b=reserveInviteOtp(s,hash,i.phone,profile,pw,"111111",key,now+60002);
+ assert.equal(finishInviteOtp(s,i.id,b.id,{status:"rejected",reason:"Gateway rejected"},now+60003),false);
+ assert.equal(resumeInviteOtp(s,hash,i.phone,profile,pw,key,now+60004),null);
+ const c=reserveInviteOtp(s,hash,i.phone,profile,pw,"999999",key,now+120002);
+ assert.equal(finishInviteOtp(s,i.id,c.id,{status:"unknown"},now+120003),true);
+ assert.equal(resumeInviteOtp(s,hash,i.phone,profile,pw,key,now+120004)?.delivery,"unknown");
+ assert.throws(()=>reserveInviteOtp(s,hash,i.phone,profile,pw,"123456",key,now+180002),e=>e instanceof InviteOtpRetryError&&e.sendsRemaining===0);
+ assert.equal(verifyInviteOtp(s,hash,i.phone,profile,pw,c.id,"999999",key,now+120005),true);
+ assert.equal(smsRows(s).find(r=>r.id===a.id)?.providerId,"msg-one");
+ assert.equal(smsRows(s).find(r=>r.id===c.id)?.status,"verified");
+ assert.ok(!JSON.stringify(smsRows(s)).includes("999999"));
+ revokeStaffInvite(s,admin.id,i.id);
+ assert.ok(!smsRows(s).some(r=>[a.id,b.id,c.id,i.id].includes(r.id)));
+});
