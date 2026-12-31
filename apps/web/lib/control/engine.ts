@@ -19,6 +19,8 @@ export const PERMISSIONS = [
 ] as const;
 export type Permission = typeof PERMISSIONS[number];
 
+export const isSuperAdministrator=(staff:Pick<Staff,"roleId"|"branchId"|"status"|"mustChangePassword"|"id">)=>staff.roleId==="super"&&staff.branchId===null&&staff.status==="active"&&!staff.mustChangePassword&&!staff.id.startsWith("bs-test-v1-");
+export const authorizationDetail=(staff:Staff,id:string,detail="")=>id+(isSuperAdministrator(staff)?" · Super Administrator direct authorization":"")+(detail?" · "+detail:"");
 export type ProductStatus = "draft" | "pending" | "approved" | "retired";
 export type StaffStatus = "active" | "suspended";
 const PHONE = /^\+233[235][0-9]{8}$/;
@@ -117,7 +119,7 @@ export function emptyState(): ControlState {
     security: { sessionMinutes: 30, passwordMinLength: 12, lockoutAttempts: 5, lockoutMinutes: 15, mfaRequiredForStaff: false, quietHourStart: 20, quietHourEnd: 7 },
     branches: [],
     roles: [
-      role("super", "Super Administrator", "Configures the institution and can appoint other administrators.", ALL),
+      role("super", "Super Administrator", "Full institutional authority; direct decisions with an audit trail.", ALL),
       role("head", "Head Office", "Final credit decisions, policy approval and institution reports.", ["products.approve","lending.head_office","lending.reverse","lending.write_off","reports.all","staff.write","branches.write","customers.read","audit.read","finance.read","finance.review","scope.all"]),
       role("manager", "Branch Manager", "Branch review, local staff and branch reports.", ["lending.branch_review","staff.write","customers.read","customers.write","reports.branch"]),
       role("credit", "Credit Officer", "Registers customers and proposes applications and products.", ["lending.originate","lending.quote","customers.read","customers.write","products.propose"]),
@@ -418,16 +420,16 @@ export function proposeBusinessPolicy(state:ControlState,actorId:string,input:Bu
   if(state.businessPolicies.some(p=>p.status==="pending"))throw new Error("Resolve the pending policy first.");
   const limits=validateBusinessLimits(input);
   const policy:BusinessPolicy={...limits,id:crypto.randomUUID(),version:Math.max(0,...state.businessPolicies.map(p=>p.version))+1,status:"pending",proposedBy:actorId,createdAt:new Date().toISOString()};
-  state.businessPolicies.push(policy);audit(state,actorId,"business_policy.propose","Version "+policy.version);return policy;
+  state.businessPolicies.push(policy);audit(state,actorId,"business_policy.propose",policy.id+" · Version "+policy.version);if(isSuperAdministrator(actor))decideBusinessPolicy(state,actorId,policy.id,true);return policy;
 }
 export function decideBusinessPolicy(state:ControlState,actorId:string,id:string,approve:boolean):void{
   const actor=requirePermission(state,actorId,"products.approve");
   if(actor.branchId||!permissionsOf(state,actor).includes("scope.all"))throw new Error("Institution-wide authority is required.");
   const p=state.businessPolicies.find(p=>p.id===id&&p.status==="pending");
-  if(!p||p.proposedBy===actorId)throw new Error("A different authorized officer must decide the policy.");
+  if(!p||p.proposedBy===actorId&&!isSuperAdministrator(actor))throw new Error("A different authorized officer must decide the policy.");
   if(approve){validateBusinessLimits(p);for(const old of state.businessPolicies)if(old.status==="approved")old.status="retired";}
   p.status=approve?"approved":"declined";p.approvedBy=actorId;p.decidedAt=new Date().toISOString();
-  audit(state,actorId,approve?"business_policy.approve":"business_policy.decline","Version "+p.version);
+  audit(state,actorId,approve?"business_policy.approve":"business_policy.decline",authorizationDetail(actor,p.id,"Version "+p.version));
 }
 export function assertProductPolicy(state:ControlState,product:Product):BusinessPolicy{
   const p=activeBusinessPolicy(state);
@@ -462,7 +464,7 @@ export function resolveApplicationProduct(state:ControlState,target:Pick<Applica
   return {product:applicationProduct(legacy,target.manualRatePercent,target.manualRateReason),businessPolicy};
  }
  const type=loanTypes(state).find(t=>t.id===target.productId);if(!type)throw Error("Choose a valid loan type.");
- const businessPolicy=activeBusinessPolicy(state);if(!businessPolicy)throw Error("An independently approved institution lending policy is required before preparing loans.");
+ const businessPolicy=activeBusinessPolicy(state);if(!businessPolicy)throw Error("An approved institution lending policy is required before preparing loans.");
  if(typeof terms!=="object"||!["FLAT","REDUCING"].includes(terms.method)||!["ANNUAL","FOR_THE_TERM"].includes(terms.rateBasis)||!["WEEKLY","MONTHLY"].includes(terms.frequency)||!["NONE","ANNUAL_DAILY","ONCE","RECURRING"].includes(terms.lateMode)||typeof terms.ratePercent!=="string"||typeof terms.lateRatePercent!=="string"||typeof terms.allowPartial!=="boolean")throw Error("Enter all loan terms.");
  const rate=percentMillionths(terms.ratePercent),late=percentMillionths(terms.lateRatePercent);
  if(rate<100000)throw Error("Interest must be at least 0.1%.");
@@ -555,7 +557,7 @@ export function decideProduct(state: ControlState, actorId: string, productId: s
   const actor = requirePermission(state, actorId, "products.approve");
   const product = state.products.find(p => p.id === productId);
   if (!product || product.status !== "pending") throw new Error("This product is not waiting for approval.");
-  if (product.proposedBy === actor.id) throw new Error("You cannot approve a product you proposed.");
+  if (product.proposedBy === actor.id&&!isSuperAdministrator(actor)) throw new Error("You cannot approve a product you proposed.");
   if (!approve) {
     product.status = "draft";
     audit(state, actorId, "product.return", product.code);
@@ -569,7 +571,7 @@ export function decideProduct(state: ControlState, actorId: string, productId: s
   }
   product.status = "approved";
   product.approvedBy = actor.id;
-  audit(state, actorId, "product.approve", product.code + " v" + product.version);
+  audit(state, actorId, "product.approve", authorizationDetail(actor,product.id,product.code+" v"+product.version));
 }
 
 /** Fees are product rules; all repayment/interest amounts come from Kotlin. */
@@ -633,9 +635,9 @@ export function setCustomerActive(state:ControlState,actorId:string,id:string,ac
 }
 export function recordIdentityReview(state:ControlState,actorId:string,id:string,reference:string){
   const actor=actorOf(state,actorId);if(!permissionsOf(state,actor).some(p=>["customers.write","lending.branch_review","lending.head_office"].includes(p)))throw new Error("Independent evidence reviewer permission required.");const customer=state.customers.find(c=>c.id===id&&c.active);if(!customer)throw new Error("Customer not found.");branchOk(state,actor,customer.branchId,false);
-  if(actor.roleId==="super"||customer.createdBy===actorId)throw new Error("Independent branch reviewer required.");
+  if(!isSuperAdministrator(actor)&&customer.createdBy===actorId)throw new Error("Independent branch reviewer required.");
   if(!/^[A-Za-z0-9._/-]{4,80}$/.test(reference))throw new Error("Enter an evidence reference, not a Ghana Card number.");
-  customer.identityReviewRef=reference;customer.identityReviewedBy=actorId;audit(state,actorId,"customer.identity_review","Independent evidence reference recorded");
+  customer.identityReviewRef=reference;customer.identityReviewedBy=actorId;audit(state,actorId,"customer.identity_review",authorizationDetail(actor,customer.id,"Evidence reference recorded"));
 }
 export type ApplicationInput={id?:string;loanTerms?:LoanTerms;manualRatePercent?:string;manualRateReason?:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;guarantors:number;monthlyIncomePesewas:number;externalDebtPesewas?:number;incomeEvidenceRef?:string;guarantorEvidence?:GuarantorInput[]};
 export function existingCommitment(state:ControlState,customerId:string,exclude?:string):number {
@@ -694,14 +696,14 @@ export function saveApplication(state:ControlState,actorId:string,input:Applicat
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
   const app:Application={loanTerms:input.loanTerms?{ratePercent:pricingProduct.annualRatePercent,rateBasis:pricingProduct.rateBasis,method:pricingProduct.method,frequency:pricingProduct.frequency,lateMode:pricingProduct.lateMode!,lateRatePercent:pricingProduct.lateAnnualRatePercent,lateIntervalDays:pricingProduct.lateIntervalDays!,graceDays:pricingProduct.graceDays,processingFeeBps:pricingProduct.processingFeeBps,processingFeePesewas:pricingProduct.processingFeePesewas,collateralBps:pricingProduct.collateralBps,collateralFixedPesewas:pricingProduct.collateralFixedPesewas,allowPartial:pricingProduct.allowPartial}:undefined,manualRatePercent:pricingProduct.annualRatePercent,manualRateReason:input.loanTerms?undefined:input.manualRateReason?.trim()||undefined,createdAt:previous?.createdAt||(!previous?new Date().toISOString():undefined),updatedAt:new Date().toISOString(),id:previous?.id||crypto.randomUUID(),customerId:customer.id,productId:product.id,branchId:customer.branchId,principalPesewas:input.principalPesewas,termMonths:input.termMonths,purpose,guarantors:evidence.length,guarantorEvidence:evidence,monthlyIncomePesewas:input.monthlyIncomePesewas,externalDebtPesewas:external,incomeEvidenceRef:incomeEvidence,status:"draft",originatedBy:actorId,reviewedBy:null,decidedBy:null,feePesewas:price.processingFeePesewas,interestPesewas:price.interestPesewas,repaymentPesewas:price.repaymentPesewas,price,policy:structuredClone(pricingProduct),businessPolicyVersion:businessPolicy.version,decisionReason:previous?.decisionReason};
   if(previous)Object.assign(previous,app);else state.applications.push(app);
-  audit(state,actorId,"application.draft",product.code);return previous||app;
+  audit(state,actorId,"application.draft",app.id+" · "+product.code);return previous||app;
 }
 export function submitApplication(state:ControlState,actorId:string,applicationId:string,canonical:CanonicalContract):void{
   const actor=requirePermission(state,actorId,"lending.originate");const app=state.applications.find(a=>a.id===applicationId);
   if(!app||app.status!=="draft"||app.originatedBy!==actor.id)throw new Error("You can only submit your own draft.");
   const customer=state.customers.find(c=>c.id===app.customerId&&c.active);
   const verified=state.customerPortal?.kyc.find(k=>k.customerId===customer?.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedBy&&k.verifiedAt);
-  if(!customer||!verified?.verifiedBy||verified.verifiedBy===customer.createdBy||verified.verifiedBy===actorId)throw new Error("Verified customer identity and independent evidence reviewer are required.");
+  if(!customer||!verified?.verifiedBy||!isSuperAdministrator(actor)&&(verified.verifiedBy===actorId||verified.verifiedBy===customer.createdBy&&!verified.directAdministrator))throw new Error("Verified customer identity and independent evidence reviewer are required.");
   if(!app.incomeEvidenceRef||!app.guarantorEvidence||app.externalDebtPesewas===undefined)throw new Error("Income, debt and guarantor evidence are required.");
   const {product:pricingProduct,businessPolicy}=resolveApplicationProduct(state,app);
   const product=pricingProduct;
@@ -709,35 +711,36 @@ export function submitApplication(state:ControlState,actorId:string,applicationI
   const price=priceProduct(pricingProduct,app.principalPesewas,app.termMonths,app.monthlyIncomePesewas,canonical,app.externalDebtPesewas+existingCommitment(state,app.customerId,app.id));
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
   app.updatedAt=new Date().toISOString();app.price=price;app.businessPolicyVersion=businessPolicy.version;app.identityReviewedBy=verified.verifiedBy;app.policy=structuredClone(pricingProduct);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;
-  audit(state,actorId,"application.submit",product.code);
+  audit(state,actorId,"application.submit",app.id+" · "+product.code);
+  if(isSuperAdministrator(actor)){app.status="approved";app.reviewedBy=actor.id;app.decidedBy=actor.id;app.decisionReason=undefined;app.price.approvalChain=["Super Administrator"];audit(state,actorId,"application.approve",authorizationDetail(actor,app.id,"Approved, not released"));}
 }
 function decisionNote(reason:string){const note=reason.trim();if(note.length<5||note.length>240)throw new Error("Provide a reason (5–240 characters).");return note;}
 export function reviewApplication(state:ControlState,actorId:string,applicationId:string,recommend:boolean,reason="",returnToOfficer=false):void{
   const actor=requirePermission(state,actorId,"lending.branch_review");
-  if(actor.roleId==="super"||permissionsOf(state,actor).includes("lending.originate"))throw new Error("Use an independent branch approver account.");
-  const app=state.applications.find(a=>a.id===applicationId&&a.status==="submitted");if(!app)throw new Error("Application is not waiting for branch review.");if(app.originatedBy===actor.id)throw new Error("You cannot review your own application.");branchOk(state,actor,app.branchId,false);
-  app.updatedAt=new Date().toISOString();if(!recommend){app.decisionReason=decisionNote(reason);app.status=returnToOfficer?"draft":"declined";app.reviewedBy=actor.id;audit(state,actorId,returnToOfficer?"application.return":"application.decline","Branch decision");return;}
+  if(!isSuperAdministrator(actor)&&permissionsOf(state,actor).includes("lending.originate"))throw new Error("Use an independent branch approver account.");
+  const app=state.applications.find(a=>a.id===applicationId&&a.status==="submitted");if(!app)throw new Error("Application is not waiting for branch review.");if(app.originatedBy===actor.id&&!isSuperAdministrator(actor))throw new Error("You cannot review your own application.");branchOk(state,actor,app.branchId,false);
+  app.updatedAt=new Date().toISOString();if(!recommend){app.decisionReason=decisionNote(reason);app.status=returnToOfficer?"draft":"declined";app.reviewedBy=actor.id;audit(state,actorId,returnToOfficer?"application.return":"application.decline",authorizationDetail(actor,app.id,"Branch decision"));return;}
   if(!app.policy||!app.price||!app.identityReviewedBy)throw new Error("Return the legacy file for repricing.");
   app.reviewedBy=actor.id;app.decisionReason=undefined;
-  if(app.principalPesewas<=app.policy.branchApprovalLimitPesewas&&app.identityReviewedBy!==actor.id){app.status="approved";app.decidedBy=actor.id;audit(state,actorId,"application.approve","Approved, not released");}else{app.status="recommended";audit(state,actorId,"application.recommend",app.identityReviewedBy===actor.id?"Independent Head Office approval required":"Above branch limit");}
+  if(isSuperAdministrator(actor)||app.principalPesewas<=app.policy.branchApprovalLimitPesewas&&app.identityReviewedBy!==actor.id){app.status="approved";app.decidedBy=actor.id;if(isSuperAdministrator(actor))app.price.approvalChain=["Super Administrator"];audit(state,actorId,"application.approve",authorizationDetail(actor,app.id,"Approved, not released"));}else{app.status="recommended";audit(state,actorId,"application.recommend",app.identityReviewedBy===actor.id?"Independent Head Office approval required":"Above branch limit");}
 }
 export function decideApplication(state:ControlState,actorId:string,applicationId:string,approve:boolean,reason="",returnToOfficer=false):void{
   const actor=requirePermission(state,actorId,"lending.head_office");
   const app=state.applications.find(a=>a.id===applicationId&&a.status==="recommended");if(!app)throw new Error("Head Office only decides recommended applications.");
-  if(actor.roleId==="super"||app.originatedBy===actor.id||app.reviewedBy===actor.id||actor.branchId)throw new Error("Head Office must be an independent officer.");
-  if(approve&&(!app.policy||!app.price||!app.identityReviewedBy||app.identityReviewedBy===actor.id))throw new Error("Independent evidence reviewer cannot approve; return legacy files for repricing.");
+  if(actor.branchId||!isSuperAdministrator(actor)&&(app.originatedBy===actor.id||app.reviewedBy===actor.id))throw new Error("Head Office must be an independent officer.");
+  if(approve&&(!app.policy||!app.price||!app.identityReviewedBy||app.identityReviewedBy===actor.id&&!isSuperAdministrator(actor)))throw new Error("Independent evidence reviewer cannot approve; return legacy files for repricing.");
   if(!approve)app.decisionReason=decisionNote(reason);else app.decisionReason=undefined;
-  app.updatedAt=new Date().toISOString();app.status=approve?"approved":returnToOfficer?"draft":"declined";app.decidedBy=actor.id;audit(state,actorId,approve?"application.approve":returnToOfficer?"application.return":"application.decline","Head Office decision; release requires independent confirmation.");
+  app.updatedAt=new Date().toISOString();app.status=approve?"approved":returnToOfficer?"draft":"declined";app.decidedBy=actor.id;if(approve&&isSuperAdministrator(actor)&&app.price)app.price.approvalChain=["Super Administrator"];audit(state,actorId,approve?"application.approve":returnToOfficer?"application.return":"application.decline",authorizationDetail(actor,app.id,"Final decision; approved files are not released"));
 }
 export function cancelApplication(state:ControlState,actorId:string,id:string,reason:string):void {
   const actor=actorOf(state,actorId),permissions=permissionsOf(state,actor);
-  if(actor.roleId==="super"||permissions.includes("lending.originate")||!permissions.some(p=>p==="lending.branch_review"||p==="lending.head_office"))throw new Error("Independent cancellation approver required.");
+  if(!isSuperAdministrator(actor)&&permissions.includes("lending.originate")||!permissions.some(p=>p==="lending.branch_review"||p==="lending.head_office"))throw new Error("Independent cancellation approver required.");
   const app=state.applications.find(a=>a.id===id&&a.status==="approved");
   if(!app||state.servicing?.accounts.some(a=>a.applicationId===id)||state.servicing?.plans.some(p=>p.applicationId===id&&p.status==="planned"))throw new Error("Only an approved file without a release plan or account may be cancelled.");
   branchOk(state,actor,app.branchId,false);
-  if([app.originatedBy,app.decidedBy].includes(actor.id))throw new Error("A different approver must cancel this file.");
+  if(!isSuperAdministrator(actor)&&[app.originatedBy,app.decidedBy].includes(actor.id))throw new Error("A different approver must cancel this file.");
   app.decisionReason=decisionNote(reason);app.cancelledBy=actor.id;app.cancelledAt=new Date().toISOString();app.updatedAt=app.cancelledAt;app.status="cancelled";
-  audit(state,actorId,"application.cancel","Cancelled before release");
+  audit(state,actorId,"application.cancel",authorizationDetail(actor,app.id,"Cancelled before release"));
 }
 export function setupAllowedForEnvironment(env:Record<string,string|undefined>):boolean {
   const local=!env.RAILWAY_SERVICE_NAME&&env.BLUE_SPARK_LOCAL_TEST==="true";

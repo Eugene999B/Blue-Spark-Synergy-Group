@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {emptyState,addFirstAdministrator,createStaff,createCustomer,createLoanType,loanTypes,proposeBusinessPolicy,decideBusinessPolicy,resolveApplicationProduct,saveApplication,submitApplication,reviewApplication,decideApplication,contractInput,divHalfEven,percentMillionths,type LoanTerms,type BusinessLimits,type CanonicalContract,type Product} from "../lib/control/engine.ts";
+import {emptyState,addFirstAdministrator,createStaff,createCustomer,createLoanType,loanTypes,proposeBusinessPolicy,decideBusinessPolicy,resolveApplicationProduct,saveApplication,submitApplication,reviewApplication,decideApplication,cancelApplication,isSuperAdministrator,contractInput,divHalfEven,percentMillionths,type LoanTerms,type BusinessLimits,type CanonicalContract,type Product} from "../lib/control/engine.ts";
 import {portal,customerView} from "../lib/control/customer-portal.ts";
 import {initialLateInterest,lateInterestDue} from "../lib/control/late-interest.ts";
 import {allocatePayment} from "../lib/control/payment-allocation.ts";
@@ -16,7 +16,7 @@ function fixture(){
  const officer=createStaff(s,admin.id,{name:"Credit Officer",roleId:"credit",branchId:"b",phone:"0244000003",password},"hash-officer");
  const manager=createStaff(s,admin.id,{name:"Branch Manager",roleId:"manager",branchId:"b",phone:"0244000004",password},"hash-manager");
  for(const st of [head,officer,manager])st.mustChangePassword=false;
- const policy=proposeBusinessPolicy(s,admin.id,limits);decideBusinessPolicy(s,head.id,policy.id,true);
+ const policy=proposeBusinessPolicy(s,admin.id,limits);assert.equal(policy.status,"approved");
  const customer=createCustomer(s,officer.id,{name:"Fictional Borrower",phone:"0244000010",branchId:"b"});
  portal(s).kyc.push({customerId:customer.id,requestedAt:"2026-01-01",status:"verified",method:"authorized_biometric",reference:"QA-KYC",verifiedBy:manager.id,verifiedAt:"2026-01-02"});
  return {s,admin,head,officer,manager,customer,policy};
@@ -64,4 +64,22 @@ test("once, repeating and annual overdue rates use exact boundaries, unpaid prin
  const part=allocatePayment(repeat,24000,true,"2026-02-13");repeat.dues=part.dues;repeat.lateInterest=part.lateInterest;assert.equal(lateInterestDue(repeat,"2026-02-22"),0);assert.equal(lateInterestDue(repeat,"2026-02-23"),3200);assert.equal(accountMetrics(repeat,"2026-02-23").totalDue,103200);
  const early=account("RECURRING","8",10);const pre=allocatePayment(early,60000,true,"2026-02-12");early.dues=pre.dues;early.lateInterest=pre.lateInterest;assert.equal(lateInterestDue(early,"2026-02-23"),0);
  const daily=account("ANNUAL_DAILY","36.5");assert.equal(lateInterestDue(daily,"2026-02-13"),500);
+});
+
+
+test("Super Administrator direct loan approval records identity and audit without bypassing verification or release",()=>{
+ const {s,admin,officer,customer}=fixture();
+ customer.createdBy=admin.id;
+ const k=portal(s).kyc[0];k.verifiedBy=admin.id;k.directAdministrator=true;
+ const input={customerId:customer.id,productId:"loan-type-business",principalPesewas:100000,termMonths:6,purpose:"QA business stock",guarantors:0,monthlyIncomePesewas:1000000,externalDebtPesewas:0,incomeEvidenceRef:"QA-INCOME",guarantorEvidence:[],loanTerms:terms};
+ const c=contract(resolveApplicationProduct(s,input).product,100000,6);
+ const a=saveApplication(s,admin.id,input,c);
+ k.status="requested";assert.throws(()=>submitApplication(s,admin.id,a.id,c),/Verified customer identity/);assert.equal(a.status,"draft");
+ k.status="verified";submitApplication(s,admin.id,a.id,c);
+ assert.equal(a.status,"approved");assert.equal(a.originatedBy,admin.id);assert.equal(a.decidedBy,admin.id);assert.equal(a.reviewedBy,admin.id);assert.equal(a.identityReviewedBy,admin.id);
+ assert.deepEqual(a.price?.approvalChain,["Super Administrator"]);assert.equal(s.servicing?.accounts.length??0,0);
+ assert.ok(s.audit.some(e=>e.actorId===admin.id&&e.action==="application.approve"&&e.detail.includes(a.id)&&e.detail.includes("direct authorization")));
+ cancelApplication(s,admin.id,a.id,"Borrower withdrew");assert.equal(a.status,"cancelled");
+ const b=saveApplication(s,officer.id,input,c);submitApplication(s,officer.id,b.id,c);assert.equal(b.status,"submitted");reviewApplication(s,admin.id,b.id,true);assert.equal(b.status,"approved");
+ assert.equal(isSuperAdministrator({...admin,status:"suspended"}),false);assert.equal(isSuperAdministrator({...admin,mustChangePassword:true}),false);assert.equal(isSuperAdministrator({...admin,branchId:"b"}),false);assert.equal(isSuperAdministrator(officer),false);
 });

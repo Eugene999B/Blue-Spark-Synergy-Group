@@ -27,10 +27,10 @@ export const ALERT_RULES:RuleDefinition[]=[
  {id:"decision",group:"Lending & approvals",title:"Loan decision / returned file",description:"Loan approval, decline, return to officer or cancellation.",message:"Blue Spark | A loan decision or returned file needs your attention. Review the loan register.",permissions:credit,customer:true},
  {id:"product",group:"Lending & approvals",title:"Interest rate / product policy changes",description:"A loan product is submitted, approved or returned, or a business policy is approved.",message:"Blue Spark | Loan product or pricing policy updated. Check approved terms before quoting.",permissions:["products.approve","products.propose","audit.read","reports.all"]},
  {id:"transaction",group:"Finance & controls",title:"Transaction awaiting confirmation",description:"External release, repayment, collateral return or reversal submitted for independent confirmation.",message:"Blue Spark | A recorded transaction awaits independent confirmation. Review the transaction queue.",permissions:finance},
- {id:"receipt",group:"Finance & controls",title:"Repayment confirmed",description:"A repayment record is independently confirmed; optionally notify only the affected consenting customer.",message:"Blue Spark | A repayment was confirmed. Sign in to view the updated account record.",permissions:finance,customer:true},
- {id:"release",group:"Finance & controls",title:"Loan release confirmed",description:"An externally completed loan release is independently confirmed.",message:"Blue Spark | A loan release was recorded and confirmed. Sign in to review the account.",permissions:finance,customer:true},
+ {id:"receipt",group:"Finance & controls",title:"Repayment confirmed",description:"A repayment record is confirmed; optionally notify only the affected consenting customer.",message:"Blue Spark | A repayment was confirmed. Sign in to view the updated account record.",permissions:finance,customer:true},
+ {id:"release",group:"Finance & controls",title:"Loan release confirmed",description:"An externally completed loan release is confirmed.",message:"Blue Spark | A loan release was recorded and confirmed. Sign in to review the account.",permissions:finance,customer:true},
  {id:"return",group:"Finance & controls",title:"Return / reversal / collateral refund",description:"A transaction is returned for correction, a reversal is confirmed or collateral is returned.",message:"Blue Spark | A transaction correction or return was recorded. Check the transaction register.",permissions:finance},
- {id:"reconciliation",group:"Finance & controls",title:"Reconciliation exception",description:"An independently reviewed reconciliation has a discrepancy or is returned.",message:"Blue Spark | A reconciliation exception needs review. Check the finance workspace.",permissions:["finance.read","finance.reconcile","finance.review","audit.read"]},
+ {id:"reconciliation",group:"Finance & controls",title:"Reconciliation exception",description:"A reviewed reconciliation has a discrepancy or is returned.",message:"Blue Spark | A reconciliation exception needs review. Check the finance workspace.",permissions:["finance.read","finance.reconcile","finance.review","audit.read"]},
  {id:"journal",group:"Finance & controls",title:"Journal review / posting",description:"A manual journal is submitted, reviewed, returned or posted.",message:"Blue Spark | A journal record has changed. Review the accounting workspace.",permissions:["finance.read","finance.review","finance.reconcile","audit.read"]},
  {id:"lockout",group:"Security & access",title:"Repeated sign-in failures",description:"A staff account reaches the configured lockout threshold.",message:"Blue Spark | Security alert: staff sign-in lockout. Review security and audit records.",permissions:security},
  {id:"access",group:"Security & access",title:"Staff access changes",description:"Staff roles, suspension, restoration, recovery or security policy changes.",message:"Blue Spark | Security alert: staff access or security policy changed. Review audit records.",permissions:security},
@@ -102,24 +102,25 @@ export function captureSmsAlerts(s:ControlState,events:AuditEvent[],before:Map<s
  }
  for(const a of events){
   if(synthetic(a.actorId)||synthetic(a.detail))continue;
+  const objectId=a.detail.split(" · Super Administrator direct authorization")[0];
   const staff=s.staff.find(st=>st.id===a.actorId),customer=s.customers.find(c=>c.id===a.actorId);
   const branch=staff?.branchId||customer?.branchId||null;
   const id=randomUUID(),emit=(rule:string,b=branch,c?:string)=>event(s,rule,b,c,id,now);
   if(a.action==="shares.position"){emit("shareholderPosition",null,a.detail);}
-  else if(a.action==="shares.distribution_confirm"){const dist=s.shares?.distributions.find(d=>d.id===a.detail&&d.status==="confirmed");for(const alloc of dist?.allocations||[])emit("shareholderDistribution",null,alloc.staffId);}
+  else if(a.action==="shares.distribution_confirm"){const dist=s.shares?.distributions.find(d=>d.id===objectId&&d.status==="confirmed");for(const alloc of dist?.allocations||[])emit("shareholderDistribution",null,alloc.staffId);}
   else if(a.action==="shares.distribution_payment")emit("shareholderPayment",null,a.detail);
   else if(a.action==="staff.lockout")emit("lockout");
   else if(["staff.assignment","staff.suspend","staff.restore","staff.password","staff.admin_recovery","role.update","role.create","security.update","portal.access"].includes(a.action))emit("access",null);
   else if(a.action==="staff.invite_failed")emit("smsFailure",null);
   else if(["product.approve","product.submit","product.return","business_policy.approve"].includes(a.action))emit("product",null);
   else if(a.action==="loan.transaction_prepare"||a.action==="loan.transaction_post"||a.action==="loan.transaction_return"){
-   const t=s.servicing?.transactions.find(t=>t.id===a.detail);if(!t||synthetic(t.id)||synthetic(t.applicationId))continue;
+   const t=s.servicing?.transactions.find(t=>t.id===objectId);if(!t||synthetic(t.id)||synthetic(t.applicationId))continue;
    const app=s.applications.find(x=>x.id===t.applicationId);if(!app||synthetic(app.customerId))continue;
-   if(a.action==="loan.transaction_prepare")emit("transaction",t.branchId);
+   if(a.action==="loan.transaction_prepare"){if(t.status==="pending")emit("transaction",t.branchId);}
    else if(a.action==="loan.transaction_return"||t.kind==="reversal"||t.kind==="collateral_return")emit("return",t.branchId);
    else if(t.kind==="payment")emit("receipt",t.branchId,app.customerId);
    else if(t.kind==="release")emit("release",t.branchId,app.customerId);
-  }else if(a.action==="loan.reconciliation_exception"||a.action==="loan.reconciliation_returned"){const r=s.servicing?.reconciliations?.find(x=>x.id===a.detail);if(r&&!synthetic(r.id))emit("reconciliation",r.branchId);}
+  }else if(a.action==="loan.reconciliation_exception"||a.action==="loan.reconciliation_returned"){const r=s.servicing?.reconciliations?.find(x=>x.id===objectId);if(r&&!synthetic(r.id))emit("reconciliation",r.branchId);}
   else if(a.action.startsWith("journal."))emit("journal",branch);
   else if(a.action==="support.received")emit("enquiry",null);
   else if(["portal.account","portal.loan_request","portal.kyc_request"].includes(a.action)&&customer)emit("customerRequest",customer.branchId);

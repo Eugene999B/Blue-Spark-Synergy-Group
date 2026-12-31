@@ -8,7 +8,7 @@ export type Challenge={id:string;phone:string;source:string;issuedAt:number;expi
 export type PortalSession={customerId:string;hash:string;expiresAt:number;version:string};
 export type LoanRequest={id:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;createdAt:string;status:"new"|"reviewing"|"needs_info"|"declined"|"linked"|"withdrawn";assignedTo?:string;applicationId?:string;note?:string};
 export type SupportMessage={id:string;customerId:string;sender:"customer"|"staff";staffId?:string;text:string;at:string;readByCustomer:boolean;readByStaff:boolean};
-export type KycCase={customerId:string;requestedAt:string;status:"requested"|"reviewing"|"verified"|"returned";reference?:string;method?:"authorized_biometric";verifiedBy?:string;verifiedAt?:string;note?:string};
+export type KycCase={customerId:string;requestedAt:string;status:"requested"|"reviewing"|"verified"|"returned";reference?:string;method?:"authorized_biometric";verifiedBy?:string;verifiedAt?:string;directAdministrator?:boolean;note?:string};
 export type PortalData={onboardingCommissionedAt?:string;accounts:PortalAccount[];challenges:Challenge[];sessions:PortalSession[];requests:LoanRequest[];messages:SupportMessage[];kyc:KycCase[];allowNew:boolean;enabled:boolean;firstLoanLimitPesewas?:number;repeatLoanPolicy?:RepeatLoanPolicy;rateAttempts:{key:string;at:number}[];recentNonces:{id:string;at:number}[]};
 export function portal(state:ControlState):PortalData {
  return state.customerPortal??=( {accounts:[],challenges:[],sessions:[],requests:[],messages:[],kyc:[],allowNew:false,enabled:false,rateAttempts:[],recentNonces:[]} );
@@ -114,7 +114,7 @@ export function requestKyc(state:ControlState,c:Customer){
  const data=portal(state),current=data.kyc.find(k=>k.customerId===c.id);
  if(current&&current.status!=="returned"&&!(current.status==="verified"&&current.method!=="authorized_biometric"))return;
  const k:KycCase={customerId:c.id,requestedAt:new Date().toISOString(),status:"requested"};
- if(current)Object.assign(current,k,{reference:undefined,method:undefined,note:undefined,verifiedBy:undefined,verifiedAt:undefined});else data.kyc.push(k);
+ if(current)Object.assign(current,k,{reference:undefined,method:undefined,note:undefined,verifiedBy:undefined,verifiedAt:undefined,directAdministrator:undefined});else data.kyc.push(k);
  record(state,c.id,"portal.kyc_request","Identity verification requested");
 }
 export function addMessage(state:ControlState,c:Customer,sender:"customer"|"staff",text:string,staffId?:string){

@@ -64,3 +64,9 @@ statement=financialReport(state,accountant,acctP,today,today);
 assert.equal(statement.assets,0);assert.equal(statement.liabilities,0);assert.equal(statement.closingDebit,0);assert.equal(journal.reversedById,reversal.id);
 assert.equal(financialReport(state,accountant,acctP,"2026-12-01",today).postedCount,2);
 console.log("Posted statements, scope, source uniqueness, posting gate and exact journal reversals passed.");
+
+const directJournal=createJournal(state,superUser,adminP,{...draftInput,date:today,reference:"JR-ADMIN"});
+assert.equal(directJournal.status,"reviewed");assert.equal(directJournal.decidedBy,superUser.id);
+assert.throws(()=>postJournal(state,superUser,adminP,directJournal.id,"ADMIN-JOURNAL",true,false));
+postJournal(state,superUser,adminP,directJournal.id,"ADMIN-JOURNAL",true,true);
+assert.equal(directJournal.postedBy,superUser.id);assert.ok(state.audit.some(e=>e.action==="journal.post"&&e.detail.includes(directJournal.id)&&e.detail.includes("direct authorization")));

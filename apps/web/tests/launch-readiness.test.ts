@@ -20,7 +20,7 @@ test("only active super administrators can see readiness; branch staffing requir
  s.branches.push({id:"a",name:"Branch A",code:"AA",active:true});
  const officer=createStaff(s,admin.id,{name:"Test Officer",phone:"0244000002",roleId:"credit",branchId:"a",password:"Strong-Example-123"},"hash");officer.mustChangePassword=false;
  assert.throws(()=>launchReadiness(s,officer,flags),/Administrator/);
- const row=launchReadiness(s,admin,flags).branchRows[0];
+ const readiness=launchReadiness(s,admin,flags);assert.equal(readiness.checks.find(x=>x.id==="staff")?.status,"attention");const row=readiness.branchRows[0];
  assert.equal(row.lending,false);assert.equal(row.transaction,false);
  admin.mustChangePassword=true;assert.throws(()=>launchReadiness(s,admin,flags),/Administrator/);
 });

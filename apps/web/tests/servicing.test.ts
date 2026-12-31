@@ -155,3 +155,19 @@ test("new one-time and recurring late terms survive actual release, payment, and
   post(reversal);assert.equal(lateInterestDue(ac,today),expected);assert.equal(outstanding(ac),120000+expected);assert.equal(ac.lateInterest?.mode,mode);
  }
 });
+
+
+test("Super Administrator can confirm own external release, repayment and reconciliation; gates and exact balances remain",()=>{
+ const {s,tx,data,a,mp,rp}=fixture(),admin=s.staff.find(x=>x.roleId==="super")!,p=[...mp,...rp,"finance.reconcile"];
+ const release=tx("release",94000,"ADMIN-REL");release.createdBy=admin.id;
+ assert.throws(()=>reviewTransaction(s,admin,p,release.id,true,"",false),/commissioned/);
+ reviewTransaction(s,admin,p,release.id,true,"",true);assert.equal(release.reviewedBy,admin.id);
+ assert.equal(outstanding(s.servicing!.accounts[0]),120000);
+ data.evidence.push({id:"admin-proof",customerId:"c",applicationId:a.id,kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:admin.id});
+ const payment=createTransaction(s,admin,p,{id:a.id,kind:"payment",amountPesewas:20000,date:today,method:"bank",reference:"ADMIN-PAY",evidenceId:"admin-proof",attested:true});
+ reviewTransaction(s,admin,p,payment.id,true,"",true);assert.equal(payment.createdBy,admin.id);assert.equal(payment.reviewedBy,admin.id);assert.equal(outstanding(s.servicing!.accounts[0]),100000);
+ assert.ok(s.audit.some(e=>e.actorId===admin.id&&e.detail.includes(payment.id)&&e.detail.includes("direct authorization")));
+ data.evidence.push({id:"admin-recon",customerId:"c",applicationId:a.id,kind:"reconciliation-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:admin.id});
+ const r=createReconciliation(s,admin,p,{transactionId:payment.id,statementDate:today,statementReference:"ADMIN-STATEMENT",actualPesewas:20000,evidenceId:"admin-recon",note:"Statement matches"});
+ reviewReconciliation(s,admin,p,r.id,true,"");assert.equal(r.status,"matched");assert.equal(r.reviewedBy,admin.id);assert.equal(r.createdBy,admin.id);assert.equal(outstanding(s.servicing!.accounts[0]),100000);
+});

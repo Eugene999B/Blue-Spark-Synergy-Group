@@ -1,4 +1,4 @@
-import type {ControlState,Staff,Permission} from "./engine";
+import {isSuperAdministrator,authorizationDetail,type ControlState,type Staff,type Permission} from "./engine.ts";
 export type JournalLine={accountId:string;debitPesewas:number;creditPesewas:number};
 export type JournalDraft={id:string;branchId:string;date:string;reference:string;description:string;lines:JournalLine[];status:"pending"|"reviewed"|"returned"|"posted";createdBy:string;createdAt:string;decidedBy?:string;decidedAt?:string;reason?:string;postedBy?:string;postedAt?:string;sourceReference?:string;reversesId?:string;reversedById?:string};
 export function journalTotals(lines:JournalLine[]){
@@ -31,16 +31,17 @@ export function createJournal(state:ControlState,viewer:Staff,permissions:Permis
  if(viewer.status!=="active"||!permissions.includes("finance.read")||!permissions.includes("finance.reconcile")||!journalScope(viewer,permissions,input.branchId))throw new Error("Accounting preparation access required.");
  const data=validateJournal(state,input);const draft:JournalDraft={...data,id:crypto.randomUUID(),status:"pending",createdBy:viewer.id,createdAt:new Date().toISOString()};
  state.journalDrafts??=[];state.journalDrafts.push(draft);
- state.audit.unshift({at:draft.createdAt,actorId:viewer.id,action:"journal.submit",detail:draft.reference+" submitted for review (unposted)"});
+ state.audit.unshift({at:draft.createdAt,actorId:viewer.id,action:"journal.submit",detail:draft.reference+" submitted (unposted)"});
+ if(isSuperAdministrator(viewer))decideJournal(state,viewer,permissions,draft.id,true,"");
  return draft;
 }
 export function decideJournal(state:ControlState,viewer:Staff,permissions:Permission[],id:string,approve:boolean,reason:string){
  const draft=state.journalDrafts?.find(x=>x.id===id);
  if(viewer.status!=="active"||!permissions.includes("finance.review")||!permissions.includes("finance.read")||!draft||!journalScope(viewer,permissions,draft.branchId))throw new Error("Accounting reviewer access required.");
- if(draft.status!=="pending"||draft.createdBy===viewer.id)throw new Error("A different reviewer must decide a pending journal.");
+ if(draft.status!=="pending"||draft.createdBy===viewer.id&&!isSuperAdministrator(viewer))throw new Error("A different reviewer must decide a pending journal.");
  const note=reason.trim();if(!approve&&(note.length<5||note.length>160))throw new Error("Provide a return reason (5–160 characters).");
  draft.status=approve?"reviewed":"returned";draft.decidedBy=viewer.id;draft.decidedAt=new Date().toISOString();draft.reason=approve?undefined:note;
- state.audit.unshift({at:draft.decidedAt,actorId:viewer.id,action:approve?"journal.review":"journal.return",detail:draft.reference+" — "+(approve?"reviewed, not posted":"returned")});
+ state.audit.unshift({at:draft.decidedAt,actorId:viewer.id,action:approve?"journal.review":"journal.return",detail:authorizationDetail(viewer,draft.id,draft.reference+" — "+(approve?"reviewed, not posted":"returned"))});
 }
 
 
@@ -48,7 +49,7 @@ function controlAccounts(state:ControlState){return new Set([state.servicing?.ma
 export function postJournal(state:ControlState,viewer:Staff,p:Permission[],id:string,source:string,attested:boolean,enabled:boolean){
  const rows=state.journalDrafts||[],j=rows.find(j=>j.id===id);
  if(!enabled)throw new Error("Manual financial posting has not been commissioned.");
- if(viewer.status!=="active"||!p.includes("finance.review")||!p.includes("finance.read")||!j||j.status!=="reviewed"||j.createdBy===viewer.id||!j.decidedBy||j.decidedBy===j.createdBy||!journalScope(viewer,p,j.branchId))throw new Error("An independent finance reviewer must post the reviewed journal.");
+ if(viewer.status!=="active"||!p.includes("finance.review")||!p.includes("finance.read")||!j||j.status!=="reviewed"||!j.decidedBy||!isSuperAdministrator(viewer)&&(j.createdBy===viewer.id||j.decidedBy===j.createdBy)||!journalScope(viewer,p,j.branchId))throw new Error("An independent finance reviewer must post the reviewed journal.");
  const ref=source.trim().toUpperCase();
  if(!attested||!/^[A-Z0-9][A-Z0-9 /_.-]{3,79}$/.test(ref))throw new Error("Confirm actual supporting evidence and enter its unique reference.");
  if(j.date>new Date().toISOString().slice(0,10)||!state.branches.some(b=>b.id===j.branchId&&b.active))throw new Error("Journal has a future date or inactive branch.");
@@ -58,7 +59,7 @@ export function postJournal(state:ControlState,viewer:Staff,p:Permission[],id:st
  const totals=journalTotals(j.lines);if(totals.debit!==totals.credit||!totals.debit||j.lines.some(l=>!Number.isSafeInteger(l.debitPesewas)||!Number.isSafeInteger(l.creditPesewas)||l.debitPesewas<0||l.creditPesewas<0||(l.debitPesewas>0)===(l.creditPesewas>0)))throw new Error("Invalid journal lines.");
  if(j.reversesId){const original=rows.find(r=>r.id===j.reversesId&&r.status==="posted"&&!r.reversedById&&!r.reversesId);if(!original||original.branchId!==j.branchId||j.date<original.date||JSON.stringify(j.lines)!==JSON.stringify(original.lines.map(l=>({accountId:l.accountId,debitPesewas:l.creditPesewas,creditPesewas:l.debitPesewas}))))throw new Error("Original journal changed or has already been reversed.");original.reversedById=j.id;}
  j.status="posted";j.postedBy=viewer.id;j.postedAt=new Date().toISOString();j.sourceReference=ref;
- state.audit.unshift({at:j.postedAt,actorId:viewer.id,action:"journal.post",detail:j.id});
+ state.audit.unshift({at:j.postedAt,actorId:viewer.id,action:"journal.post",detail:authorizationDetail(viewer,j.id)});
 }
 export function prepareJournalReversal(state:ControlState,viewer:Staff,p:Permission[],id:string,date:string,reference:string,reason:string){
  const original=state.journalDrafts?.find(j=>j.id===id&&j.status==="posted"&&!j.reversesId&&!j.reversedById);

@@ -1,4 +1,4 @@
-import {resolveApplicationProduct,createLoanType,loanTypes} from "../../../../lib/control/engine";
+import {resolveApplicationProduct,createLoanType,loanTypes,isSuperAdministrator,authorizationDetail} from "../../../../lib/control/engine";
 import {buildReport} from "../../../../lib/control/export-report";
 import {renderReport} from "../../../../lib/control/export-formats";
 import {canBuildReport,type ReportFormat} from "../../../../lib/control/export-model";
@@ -322,9 +322,15 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       limit("pricing:"+staff.id);const product=body.product as Product;const principal=Number(body.principalPesewas),term=Number(body.termMonths),income=Number(body.incomePesewas||0);
       return json(priceProduct(product,principal,term,income,await canonicalContract(product,principal,term)));
     }
+    if(name==="products/submit"){
+      const id=String(body.id||"");
+      const checked=await readControl(async state=>{const staff=await actor(state);const product=state.products.find(p=>p.id===id&&p.status==="draft");if(!product||!permissionsOf(state,staff).includes("products.propose"))throw Error("Draft product unavailable.");assertProductPolicy(state,product);return {staffId:staff.id,product,direct:isSuperAdministrator(staff)};});
+      if(checked.direct)await validateProductSchedules(checked.product);
+      return locked(async state=>{const staff=await actor(state);if(staff.id!==checked.staffId||checked.direct!==isSuperAdministrator(staff)||JSON.stringify(state.products.find(p=>p.id===id))!==JSON.stringify(checked.product))throw Error("Product or authority changed. Review again.");submitProduct(state,staff.id,id);if(checked.direct)decideProduct(state,staff.id,id,true,true);return json({ok:true});});
+    }
     if(name==="products/decide"){
       const id=String(body.id||""),approve=body.approve===true;
-      const checked=await readControl(async state=>{const staff=await actor(state);const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id)throw new Error("Independent product approver required.");if(approve)assertProductPolicy(state,product);return {product,staffId:staff.id};});
+      const checked=await readControl(async state=>{const staff=await actor(state);const product=state.products.find(p=>p.id===id&&p.status==="pending");if(!product||!permissionsOf(state,staff).includes("products.approve")||product.proposedBy===staff.id&&!isSuperAdministrator(staff))throw new Error("Independent product approver required.");if(approve)assertProductPolicy(state,product);return {product,staffId:staff.id};});
       if(approve)await validateProductSchedules(checked.product);
       return await locked(async state=>{const staff=await actor(state);const current=state.products.find(p=>p.id===id);if(staff.id!==checked.staffId||JSON.stringify(current)!==JSON.stringify(checked.product))throw new Error("Product changed while pricing. Review again.");decideProduct(state,staff.id,id,approve,approve);return json({ok:true});});
     }
@@ -390,12 +396,12 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        if(!["servicing/document","servicing/evidence"].includes(name)&&process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer operations are not enabled.");
        if(name==="servicing/evidence"){const a=servicingScope(state,staff,perms,String(body.id||""));if(!perms.some(p=>["lending.disburse","lending.collect","finance.read","lending.reverse"].includes(p)))throw new Error("Permission required.");const f=cases(state).evidence.find(f=>f.id===body.evidenceId&&f.customerId===a.customerId&&(!f.applicationId||f.applicationId===a.id)&&!f.archivedAt&&["transaction-proof","signed-agreement","reconciliation-proof"].includes(f.kind)&& (f.kind!=="reconciliation-proof"||perms.includes("finance.read")));if(!f||!vault)throw new Error("Evidence unavailable.");record(state,staff.id,"loan.evidence_download",f.id);return pdf(await vault.get(f.id),f.kind+(f.mime==="application/pdf"?".pdf":f.mime==="image/png"?".png":".jpg"),f.mime);}
        if(name==="servicing/evidence/upload"){return json({ok:true,file:await attachServicingEvidence(state,staff,perms,String(body.id||""),body,vault)});}
-       if(name==="servicing/reconciliation"){const r=createReconciliation(state,staff,perms,body as unknown as Parameters<typeof createReconciliation>[3]);return json({ok:true,id:r.id});}
+       if(name==="servicing/reconciliation"){const direct=isSuperAdministrator(staff);if(direct&&!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw Error("Confirm administrator password.");const r=createReconciliation(state,staff,perms,body as unknown as Parameters<typeof createReconciliation>[3]);if(direct)reviewReconciliation(state,staff,perms,r.id,true,"");return json({ok:true,id:r.id,status:r.status});}
        if(name==="servicing/reconciliation/review"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");reviewReconciliation(state,staff,perms,String(body.id||""),body.confirm===true,String(body.reason||""));return json({ok:true});}
        if(name==="servicing/followup"){const f=addFollowup(state,staff,perms,body as unknown as Parameters<typeof addFollowup>[3]);return json({ok:true,id:f.id});}
        if(name==="servicing/plan"){const plan=createPlan(state,staff,perms,String(body.id||""),String(body.date||""));return json({ok:true,id:plan.id});}
        if(name==="servicing/plan/cancel"){cancelPlan(state,staff,perms,String(body.id||""),String(body.reason||""));return json({ok:true});}
-       if(name==="servicing/transaction"){if(!postingAllowed())throw new Error("Financial posting has not been commissioned. Prepare the dated agreement only.");const tx=createTransaction(state,staff,perms,body as unknown as Parameters<typeof createTransaction>[3]);return json({ok:true,id:tx.id});}
+       if(name==="servicing/transaction"){if(!postingAllowed())throw new Error("Financial posting has not been commissioned. Prepare the dated agreement only.");const direct=isSuperAdministrator(staff);if(direct&&!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw Error("Confirm administrator password.");const tx=createTransaction(state,staff,perms,body as unknown as Parameters<typeof createTransaction>[3]);if(direct)reviewTransaction(state,staff,perms,tx.id,true,"",postingAllowed());return json({ok:true,id:tx.id,status:tx.status});}
        if(name==="servicing/review"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");reviewTransaction(state,staff,perms,String(body.id||""),body.confirm===true,String(body.reason||""),postingAllowed());return json({ok:true});}
        if(name==="servicing/document"){const d=await issueFinancialDocument(state,staff,perms,String(body.id||""),String(body.kind||""),String(body.transactionId||""),vault);return pdf(d.bytes,d.issued.id+".pdf");}
        return json({error:"Not found"},404);
@@ -474,13 +480,13 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         else if(decision==="verified"){
          // This is a manual attestation of an external authorized result, NEVER a local Ghana Card number or facial match.
          if(process.env.BLUE_SPARK_VERIFIED_KYC_EVIDENCE_ENABLED!=="true")throw new Error("Authorized verification provider not commissioned.");
-         if(c.createdBy===staff.id||staff.roleId==="super")throw new Error("Use an independent identity reviewer.");
+         if(c.createdBy===staff.id&&!isSuperAdministrator(staff))throw new Error("Use an independent identity reviewer.");
          if(!completeness(state,c.id).ready)throw new Error("Complete KYC evidence before recording verification.");
          const ref=String(body.reference||"").trim();if(!/^[A-Za-z0-9._/-]{8,80}$/.test(ref)||body.attest!==true||/^GHA[-0-9]+$/i.test(ref))throw new Error("Enter the authorized provider's result reference and confirm the checks.");
          if(data.kyc.some(other=>other.customerId!==c.id&&other.reference===ref))throw new Error("Provider reference already recorded for another customer.");
-         k.status="verified";k.method="authorized_biometric";k.reference=ref;k.verifiedBy=staff.id;k.verifiedAt=new Date().toISOString();c.portalBindingVerifiedAt=k.verifiedAt;c.identityReviewRef=ref;c.identityReviewedBy=staff.id;
+         k.status="verified";k.method="authorized_biometric";k.reference=ref;k.verifiedBy=staff.id;k.directAdministrator=isSuperAdministrator(staff)||undefined;k.verifiedAt=new Date().toISOString();c.portalBindingVerifiedAt=k.verifiedAt;c.identityReviewRef=ref;c.identityReviewedBy=staff.id;
         }else throw new Error("Invalid verification decision.");
-        record(state,staff.id,"portal.kyc_review",k.status);return json({ok:true});
+        record(state,staff.id,"portal.kyc_review",authorizationDetail(staff,c.id,k.status));return json({ok:true});
        }
        if(name==="portal/request/review"){
         if(!p.some(x=>["lending.originate","lending.branch_review","lending.head_office"].includes(x)))throw new Error("Loan processing permission required.");
@@ -528,7 +534,6 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(name==="business-policy/propose"){const policy=proposeBusinessPolicy(state,staff.id,body.limits as BusinessLimits);return json({ok:true,id:policy.id});}
       if(name==="business-policy/decide"){decideBusinessPolicy(state,staff.id,String(body.id||""),body.approve===true);return json({ok:true});}
       if (name === "products") { const product = saveProduct(state, staff.id, body.product as Product); return json({ ok: true, id: product.id }); }
-      if (name === "products/submit") { submitProduct(state, staff.id, String(body.id || "")); return json({ ok: true }); }
 
       if (name === "customers") { if(!body.profile||typeof body.profile!=="object")throw new Error("Provide full customer details and consent.");const customer = createCustomer(state, staff.id, { name: String(body.name || ""), phone: String(body.phone || ""), branchId: String(body.branchId || "") });await saveProfile(state,staff,perms,customer.id,body.profile as Record<string,unknown>,vault);if(body.confirmPhone===true)confirmRegisteredPhone(state,customer,staff.id,true);return json({ ok: true, id: customer.id }); }
       if(name==="customers/active"){setCustomerActive(state,staff.id,String(body.id||""),body.active===true);return json({ok:true});}

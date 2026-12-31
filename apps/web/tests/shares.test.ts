@@ -43,14 +43,14 @@ test("invites reserve ownership and require invitation OTP, correct number, boun
  assert.equal(owner.name,profile.name);assert.equal(owner.dateOfBirth,profile.dateOfBirth);assert.equal(owner.email,profile.email);assert.ok(owner.phoneVerifiedAt);assert.equal(owner.mustChangePassword,false);assert.equal(s.shares?.positions.find(p=>p.staffId===owner.id)?.bps,2000);assert.equal(invite.otp,undefined);
  assert.throws(()=>acceptStaffInvite(s,hash,invite.phone,pw,"hash",now+7,profile),/expired/);
 });
-test("distribution integer rounding, independent confirmation, frozen allocations and unique external reference",()=>{
+test("distribution integer rounding, direct administrator confirmation, frozen allocations and unique external reference",()=>{
  const {s,admin,holder,other,reviewer}=fixture();
  recordSharePosition(s,admin,holder.id,3333,0,"Register A",now);recordSharePosition(s,admin,other.id,6667,0,"Register B",now);
  const dist=prepareDistribution(s,admin,{title:"Board distribution",reference:"RES-001",date:day,totalPesewas:101},now);
  assert.equal(dist.allocations.reduce((n,a)=>n+a.amountPesewas,0),101);
- assert.throws(()=>reviewDistribution(s,admin,dist.id,true,now),/different/);
- assert.equal(shareholderView(s,holder,day,day,now).ownDistribution.length,0);
- reviewDistribution(s,reviewer,dist.id,true,now+1);
+ assert.equal(dist.status,"confirmed");assert.equal(dist.reviewedBy,admin.id);
+ assert.equal(shareholderView(s,holder,day,day,now).ownDistribution.length,1);
+ assert.throws(()=>reviewDistribution(s,reviewer,dist.id,true,now+1),/pending/);
  recordSharePosition(s,admin,holder.id,3000,0,"Amended",now+2);
  const a=dist.allocations.find(a=>a.staffId===holder.id)!;assert.equal(a.bps,3333);
  recordDistributionPayment(s,admin,{id:dist.id,staffId:holder.id,date:day,reference:"PAY-001",amountPesewas:1},now+3);

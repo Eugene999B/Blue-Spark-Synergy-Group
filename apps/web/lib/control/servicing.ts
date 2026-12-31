@@ -1,4 +1,4 @@
-import type {Application,ControlState,Staff} from "./engine";
+import {isSuperAdministrator,authorizationDetail,type Application,type ControlState,type Staff} from "./engine.ts";
 import type {JournalLine} from "./journal";
 import {initialLateInterest,totalDue,type LateInterest} from "./late-interest.ts";
 import {allocatePayment} from "./payment-allocation.ts";
@@ -34,7 +34,7 @@ export function outstanding(a:LoanAccount,asOf=today()){return totalDue(a,asOf);
 export function nextDue(a:LoanAccount){return a.dues.find(r=>r.paymentPesewas>r.principalPaid+r.interestPaid);}
 export function isSettled(s:ControlState,id:string){const a=accountFor(s,id);return !!a&&outstanding(a)===0;}
 function approved(s:ControlState,a:Application){
- if(a.status!=="approved"||!a.price||!a.policy||!a.termsVersion||!completeness(s,a.customerId).ready||!s.customers.some(c=>c.id===a.customerId&&c.active)||!s.customerPortal?.kyc.some(k=>k.customerId===a.customerId&&k.status==="verified"&&k.method==="authorized_biometric"&&k.verifiedAt&&k.reference&&k.verifiedBy===a.identityReviewedBy))throw new Error("Approved file, versioned terms and independently verified KYC required.");
+ if(a.status!=="approved"||!a.price||!a.policy||!a.termsVersion||!completeness(s,a.customerId).ready||!s.customers.some(c=>c.id===a.customerId&&c.active)||!s.customerPortal?.kyc.some(k=>k.customerId===a.customerId&&k.status==="verified"&&k.method==="authorized_biometric"&&k.verifiedAt&&k.reference&&k.verifiedBy===a.identityReviewedBy))throw new Error("Approved file, versioned terms and verified KYC required.");
  if(!cases(s).terms.some(t=>t.version===a.termsVersion))throw new Error("Agreement terms version unavailable.");
  if(!s.branches.some(b=>b.id===a.branchId&&b.active))throw new Error("Branch is closed.");
  if(![a.principalPesewas,a.interestPesewas,a.repaymentPesewas,a.price.processingFeePesewas,a.price.collateralPesewas,a.price.netBeforeOldLoanPesewas].every(n=>Number.isSafeInteger(n)&&n>=0)||a.principalPesewas+a.interestPesewas!==a.repaymentPesewas||a.price.processingFeePesewas!==a.feePesewas||a.price.riskPremiumPesewas!==0||a.price.netBeforeOldLoanPesewas<=0||a.price.netBeforeOldLoanPesewas+a.price.processingFeePesewas+a.price.collateralPesewas!==a.principalPesewas)throw new Error("Release figures do not reconcile.");
@@ -104,8 +104,8 @@ function inverse(s:ControlState,d:ServicingData,a:Application,ac:LoanAccount,t:T
 }
 function entry(accountId:string,amount:number,debit:boolean):JournalLine{return {accountId,debitPesewas:debit?amount:0,creditPesewas:debit?0:amount};}
 export function reviewTransaction(s:ControlState,staff:Staff,p:readonly string[],id:string,confirm:boolean,reason:string,enabled:boolean){
- const d=data(s),t=d.transactions.find(t=>t.id===id);if(!t||t.applicationId.startsWith("bs-test-v1-")||t.status!=="pending"||t.createdBy===staff.id||!p.includes("finance.review")||!p.includes("finance.read")||!scope(staff,p,t.branchId))throw new Error("An independent finance reviewer must decide this transaction.");
- if(!confirm){if(reason.trim().length<5||reason.length>180)throw new Error("Enter a return reason.");t.status="returned";t.decisionReason=reason.trim();t.reviewedAt=new Date().toISOString();t.reviewedBy=staff.id;audit(s,staff,"loan.transaction_return",id);return;}
+ const d=data(s),t=d.transactions.find(t=>t.id===id);if(!t||t.applicationId.startsWith("bs-test-v1-")||t.status!=="pending"||t.createdBy===staff.id&&!isSuperAdministrator(staff)||!p.includes("finance.review")||!p.includes("finance.read")||!scope(staff,p,t.branchId))throw new Error("An independent finance reviewer must decide this transaction.");
+ if(!confirm){if(reason.trim().length<5||reason.length>180)throw new Error("Enter a return reason.");t.status="returned";t.decisionReason=reason.trim();t.reviewedAt=new Date().toISOString();t.reviewedBy=staff.id;audit(s,staff,"loan.transaction_return",authorizationDetail(staff,id));return;}
  if(!enabled)throw new Error("Financial posting has not been commissioned. No transaction can be confirmed.");
  if(t.date>today()||s.journalDrafts?.some(j=>j.status==="posted"&&j.sourceReference===t.reference)||d.transactions.some(x=>x.id!==t.id&&x.status==="posted"&&(x.reference===t.reference||x.evidenceId===t.evidenceId||x.applicationId===t.applicationId&&x.date>t.date)))throw new Error("Transaction conflicts with a confirmed entry.");
  const a=servicingScope(s,staff,p,t.applicationId);txEvidence(s,a,t.evidenceId);let lines:JournalLine[]=[];
@@ -118,7 +118,7 @@ export function reviewTransaction(s:ControlState,staff:Staff,p:readonly string[]
  else{if(outstanding(ac,t.date)!==0||t.amountPesewas!==ac.collateralHeldPesewas-ac.collateralReturnedPesewas||t.amountPesewas<=0)throw new Error("Collateral is not refundable yet.");ac.collateralReturnedPesewas+=t.amountPesewas;lines=[entry(m.collateral,t.amountPesewas,true),entry(m.cash,t.amountPesewas,false)];}
  t.balanceAfterPesewas=outstanding(ac,t.date);}
  lines=lines.filter(l=>l.debitPesewas||l.creditPesewas);if(lines.reduce((n,l)=>n+BigInt(l.debitPesewas)-BigInt(l.creditPesewas),BigInt(0))!==BigInt(0))throw new Error("Unbalanced posting.");
- t.lines=lines;t.status="posted";t.reviewedAt=new Date().toISOString();t.reviewedBy=staff.id;audit(s,staff,"loan.transaction_post",id);
+ t.lines=lines;t.status="posted";t.reviewedAt=new Date().toISOString();t.reviewedBy=staff.id;audit(s,staff,"loan.transaction_post",authorizationDetail(staff,id));
 }
 export function servicingView(s:ControlState,staff:Staff,p:readonly string[]){
  const d=data(s),visible=s.applications.filter(a=>{try{servicingScope(s,staff,p,a.id);return a.status==="approved"||!!accountFor(s,a.id);}catch{return false;}});
@@ -131,7 +131,7 @@ export function createReconciliation(s:ControlState,staff:Staff,p:readonly strin
  const a=requireAction(s,staff,p,t.applicationId,"finance.reconcile");
  const records=d.reconciliations??=[];
  if(records.some(r=>r.transactionId===t.id&&["pending","matched"].includes(r.status)))throw new Error("Resolve the existing reconciliation first.");
- if(t.createdBy===staff.id||t.reviewedBy===staff.id)throw new Error("Reconciliation must be prepared by someone independent of the transaction.");
+ if(!isSuperAdministrator(staff)&&(t.createdBy===staff.id||t.reviewedBy===staff.id))throw new Error("Reconciliation must be prepared by someone independent of the transaction.");
  const date=validDate(input.statementDate),reference=String(input.statementReference||"").trim().toUpperCase(),note=String(input.note||"").trim();
  if(date<t.date||date>today()||!Number.isSafeInteger(input.actualPesewas)||input.actualPesewas<0||!/^[A-Z0-9][A-Z0-9 /_.-]{3,69}$/.test(reference)||note.length<5||note.length>180)throw new Error("Enter actual statement date, reference, exact amount and review note.");
  const f=cases(s).evidence.find(f=>f.id===input.evidenceId&&f.customerId===a.customerId&&f.applicationId===a.id&&f.kind==="reconciliation-proof"&&!f.archivedAt);
@@ -141,11 +141,11 @@ export function createReconciliation(s:ControlState,staff:Staff,p:readonly strin
 }
 export function reviewReconciliation(s:ControlState,staff:Staff,p:readonly string[],id:string,confirm:boolean,reason:string){
  const d=data(s),r=d.reconciliations?.find(r=>r.id===id&&r.status==="pending"),t=d.transactions.find(t=>t.id===r?.transactionId&&t.status==="posted");
- if(!r||!t||!p.includes("finance.read")||!p.includes("finance.review")||r.createdBy===staff.id||t.createdBy===staff.id)throw new Error("An independent finance reviewer must decide this reconciliation.");
+ if(!r||!t||!p.includes("finance.read")||!p.includes("finance.review")||!isSuperAdministrator(staff)&&(r.createdBy===staff.id||t.createdBy===staff.id))throw new Error("An independent finance reviewer must decide this reconciliation.");
  servicingScope(s,staff,p,t.applicationId);
  if(!confirm&&(reason.trim().length<5||reason.length>180))throw new Error("Enter return reason.");
  if(confirm&&!cases(s).evidence.some(f=>f.id===r.evidenceId&&f.applicationId===r.applicationId&&f.customerId===s.applications.find(a=>a.id===r.applicationId)?.customerId&&!f.archivedAt&&f.kind==="reconciliation-proof"))throw new Error("Reconciliation evidence unavailable.");
- r.status=confirm?r.actualPesewas===t.amountPesewas?"matched":"exception":"returned";r.reviewedBy=staff.id;r.reviewedAt=new Date().toISOString();r.returnReason=confirm?undefined:reason.trim();audit(s,staff,"loan.reconciliation_"+r.status,r.id);
+ r.status=confirm?r.actualPesewas===t.amountPesewas?"matched":"exception":"returned";r.reviewedBy=staff.id;r.reviewedAt=new Date().toISOString();r.returnReason=confirm?undefined:reason.trim();audit(s,staff,"loan.reconciliation_"+r.status,authorizationDetail(staff,r.id));
 }
 export function addFollowup(s:ControlState,staff:Staff,p:readonly string[],input:{id:string;kind:Followup["kind"];note:string;nextDate:string;promisePesewas?:number}){
  const a=requireAction(s,staff,p,input.id,"lending.collect"),ac=accountFor(s,a.id);

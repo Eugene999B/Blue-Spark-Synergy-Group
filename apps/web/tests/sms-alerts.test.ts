@@ -60,3 +60,12 @@ test("daily rules use half-hour boundaries, avoid quiet hours and surface later 
  assert.equal(alertView(s,admin,now).rules.find(r=>r.id==="closing")?.scheduleConflict,true);
  scheduleSmsAlerts(s,now);assert.equal(alertData(s).jobs.length,0);
 });
+
+
+test("direct administrator confirmations trigger receipt but not a needless pending-approval notice",()=>{
+ const {s,admin,c}=fixture();saveAlertRule(s,admin,{id:"receipt",enabled:true,customer:true},now-1);saveAlertRule(s,admin,{id:"transaction",enabled:true,roles:["super"]},now-1);
+ s.applications.push({id:"app",branchId:"a",customerId:c.id,status:"approved"} as Application);
+ s.servicing={plans:[],accounts:[],transactions:[{id:"tx",branchId:"a",applicationId:"app",kind:"payment",status:"posted"} as any]};
+ captureSmsAlerts(s,[{at:new Date(now).toISOString(),actorId:admin.id,action:"loan.transaction_prepare",detail:"tx"},{at:new Date(now).toISOString(),actorId:admin.id,action:"loan.transaction_post",detail:"tx · Super Administrator direct authorization"}],new Map([["app","approved"]]),now);
+ assert.equal(alertData(s).jobs.length,1);assert.equal(alertData(s).jobs[0].key,"customer:"+c.id);
+});

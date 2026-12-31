@@ -28,8 +28,8 @@ const fixtureProduct=(code="WK-01")=>({...blankProduct(code,limits),name:"Workin
 assert.throws(()=>saveProduct(state,officer.id,fixtureProduct()),/approved institution business policy/);
 assert.throws(()=>proposeBusinessPolicy(state,officer.id,limits),/permission/);
 const businessPolicy=proposeBusinessPolicy(state,admin.id,limits);
-assert.throws(()=>decideBusinessPolicy(state,admin.id,businessPolicy.id,true),/different authorized/);
-decideBusinessPolicy(state,head.id,businessPolicy.id,true);
+assert.equal(businessPolicy.approvedBy,admin.id);assert.equal(businessPolicy.status,"approved");
+assert.throws(()=>decideBusinessPolicy(state,head.id,businessPolicy.id,true),/different authorized/);
 assert.equal(businessPolicy.status,"approved");
 assert.throws(()=>saveProduct(state,officer.id,{...fixtureProduct("OUT-01"),annualRatePercent:"31"}),/outside institution policy/);
 assert.equal(blankProduct("",businessPolicy).annualRatePercent,"");
@@ -190,7 +190,7 @@ assert.equal(setupAllowedForEnvironment({...setupEnv,BLUE_SPARK_DATABASE_URL:"po
 assert.equal(setupAllowedForEnvironment({...setupEnv,BLUE_SPARK_SETUP_TOKEN:""}),false);
 
 const tighter=proposeBusinessPolicy(state,admin.id,{...limits,maxAnnualRatePercent:"20",maxInstallmentToIncomeBps:3000});
-decideBusinessPolicy(state,head.id,tighter.id,true);
+assert.equal(tighter.approvedBy,admin.id);
 assert.equal(businessPolicy.status,"retired");assert.equal(tighter.version,2);
 assert.throws(()=>assertProductPolicy(state,draft),/outside institution policy v2/);
 assert.throws(()=>saveApplication(state,officer.id,inputLoan,flatContract),/outside institution policy v2/);
