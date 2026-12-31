@@ -16,6 +16,7 @@ import {Building2,Check,ChevronRight,ClipboardCheck,LockKeyhole,Plus,Settings2,S
 import "./settings.css";
 import {WorkspaceShell,SettingsLinks} from "../../components/workspace-shell";
 import {Portfolio,Accounting,FinancialStatements,ExportCentre,Documents,JournalRegister,type Report,type SmsRow} from "./management";
+import {reportKinds,canBuildReport} from "../../lib/control/export-model";
 import type {JournalDraft} from "../../lib/control/journal";
 import type {LedgerAccount} from "../../lib/control/reporting";
 import type {Application} from "../../lib/control/engine";
@@ -83,7 +84,7 @@ export default function SettingsCenter({initialLoan="",initialTab}:{initialTab:s
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
   const customerServices=can("customers.write")||can("customers.support")||loan;
-  const allowed=tab==="shares"?state.viewer.roleId==="super"||state.viewer.shareholder===true:tab==="support"?can("customers.support")||can("customers.write"):tab==="payments"?can("lending.collect")||can("finance.read")||can("finance.review"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):(tab==="sms"||tab==="sms-alerts"||tab==="launch-readiness")?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?finance||loan||can("products.propose")||can("products.approve")||can("staff.write")||can("audit.read"):visible.some(t=>t.key===tab);
+  const allowed=tab==="shares"?state.viewer.roleId==="super"||state.viewer.shareholder===true:tab==="support"?can("customers.support")||can("customers.write"):tab==="payments"?can("lending.collect")||can("finance.read")||can("finance.review"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):(tab==="sms"||tab==="sms-alerts"||tab==="launch-readiness")?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?reportKinds.some(k=>canBuildReport(k,state.viewer!.permissions,state.viewer!.roleId)):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
     {["organization","branches","business-policy","products","security","terms","sms-alerts","launch-readiness"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
@@ -107,7 +108,7 @@ export default function SettingsCenter({initialLoan="",initialTab}:{initialTab:s
         {tab==="sms-alerts"&&allowed&&<SmsAlerts/>}
         {tab==="launch-readiness"&&allowed&&<LaunchReadiness/>}
         {tab==="sms"&&state.viewer.roleId==="super"&&<SmsCentre configured={!!state.smsConfigured} approved={!!state.smsSenderApproved} rows={state.smsLog||[]} branches={state.branches} onRefresh={reload} onSave={async value=>{await call("sms/policy",value);await reload();setNotice("SMS policy saved.");}}/>}
-        {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer}/>}
+        {tab==="exports"&&allowed&&<ExportCentre viewer={state.viewer} branches={state.branches}/>}
         {tab==="documents"&&loan&&<Documents apps={state.applications||[]}/>}
         {tab==="organization"&&can("organization.write")&&<OrganizationForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
         {tab==="branches"&&can("branches.write")&&<BranchForm state={state} onSaved={async message=>{await reload();setNotice(message);}} onError={setError}/>}
@@ -333,7 +334,7 @@ function AuditList({state}:{state:State}){
  const names:Record<string,string>={"staff.admin_recovery":"Administrator account recovered","staff.password":"Password changed","control.setup":"Institution activated","report.export":"Report downloaded","sms.policy":"SMS policy changed","accounting.account":"Account created"};
  const human=(a:string)=>names[a]||a.replace(/[._]/g," ").replace(/^./,c=>c.toUpperCase());
  const rows=state.audit.filter(a=>(category==="all"||a.action.startsWith(category+"."))&&(human(a.action)+" "+a.detail+" "+a.actorId).toLowerCase().includes(search.toLowerCase()));
- return <><div className="bs-section-head"><div><h2>Audit history</h2><p>Latest 500 recorded actions</p></div><a className="bs-secondary" href="/settings?tab=exports">Export CSV</a></div><div className="st-fields"><label>Search activity<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Action or detail"/></label><label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All activity</option>{[...new Set(state.audit.map(a=>a.action.split(".")[0]))].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="bs-activity">{rows.map((a,i)=><article className="bs-record" key={a.at+a.actorId+i}><span className="bs-activity-dot"/><div><h3>{human(a.action)}</h3><p>{a.detail}</p><small>{new Date(a.at).toLocaleString("en-GH",{timeZone:"Africa/Accra"})} · {state.staff.find(x=>x.id===a.actorId)?.name||"Recorded actor"}</small></div></article>)}</div>{!rows.length&&<p className="bs-empty">No matching activity.</p>}</>;
+ return <><div className="bs-section-head"><div><h2>Audit history</h2><p>Latest 500 recorded actions</p></div><a className="bs-secondary" href="/settings?tab=exports&report=audit">Export audit report</a></div><div className="st-fields"><label>Search activity<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Action or detail"/></label><label>Category<select value={category} onChange={e=>setCategory(e.target.value)}><option value="all">All activity</option>{[...new Set(state.audit.map(a=>a.action.split(".")[0]))].map(x=><option key={x}>{x}</option>)}</select></label></div><div className="bs-activity">{rows.map((a,i)=><article className="bs-record" key={a.at+a.actorId+i}><span className="bs-activity-dot"/><div><h3>{human(a.action)}</h3><p>{a.detail}</p><small>{new Date(a.at).toLocaleString("en-GH",{timeZone:"Africa/Accra"})} · {state.staff.find(x=>x.id===a.actorId)?.name||"Recorded actor"}</small></div></article>)}</div>{!rows.length&&<p className="bs-empty">No matching activity.</p>}</>;
 }
 
 function MyAccount({state,onSaved}:{state:State;onSaved:()=>Promise<void>}){

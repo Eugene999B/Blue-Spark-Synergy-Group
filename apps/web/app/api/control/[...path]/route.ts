@@ -1,3 +1,6 @@
+import {buildReport} from "../../../../lib/control/export-report";
+import {renderReport} from "../../../../lib/control/export-formats";
+import {canBuildReport,type ReportFormat} from "../../../../lib/control/export-model";
 import {shareholderView,hasShareholding,percentageBps,recordSharePosition,prepareDistribution,reviewDistribution,recordDistributionPayment} from "../../../../lib/control/shares";
 import {consumeStaffInviteQuota} from "../../../../lib/control/staff-invite-privacy";
 import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp,staffInvitationContext,staffInvitationPhone,resumeInviteOtp,InviteOtpRetryError} from "../../../../lib/control/staff-invitation";
@@ -132,7 +135,28 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   if (!originOk(request)) return json({ error: "Open this page on its own address before saving." }, 403);
   try {
     const body = await readBody(request,["customers/evidence/upload","servicing/evidence/upload"].includes(name)?2_810_000:40_000);
-    if(containsSyntheticId(body)&&!["customers/profile/read","documents/list","export","exports","accounting/statements/export"].includes(name))return json({error:"This is a synthetic, read-only pre-launch record. No real operation is permitted."},403);
+    if(containsSyntheticId(body)&&!["customers/profile/read","documents/list","export","exports","exports/preview","exports/download","accounting/statements/export"].includes(name))return json({error:"This is a synthetic, read-only pre-launch record. No real operation is permitted."},403);
+    if(name==="exports/preview"||name==="exports/download"){
+      const format=String(body.format||"") as ReportFormat;
+      if(name==="exports/download"&&!["pdf","xlsx","docx","csv"].includes(format))return json({error:"Choose PDF, Excel, Word or CSV."},400);
+      const prepared=await readControl(async state=>{
+        const staff=await sessionStaff(state);if(!staff||staff.mustChangePassword||staff.status!=="active")return null;
+        const p=permissionsOf(state,staff);
+        if(!canBuildReport(String(body.kind||""),p,staff.roleId))return null;
+        return {packet:buildReport(state,staff,p,body),access:JSON.stringify([staff.id,staff.roleId,staff.branchId,[...p].sort()])};
+      });
+      if(!prepared)return json({error:"Report access denied. Sign in with an authorized account."},403);
+      if(name==="exports/preview")return json({...prepared.packet,rows:prepared.packet.rows.slice(0,25)});
+      const output=await renderReport(prepared.packet,format);
+      const authorized=await locked(async state=>{
+        const staff=await sessionStaff(state);if(!staff||staff.mustChangePassword||staff.status!=="active")return false;
+        const p=permissionsOf(state,staff);
+        if(prepared.access!==JSON.stringify([staff.id,staff.roleId,staff.branchId,[...p].sort()])||!canBuildReport(prepared.packet.kind,p,staff.roleId))return false;
+        recordExport(state,staff.id,prepared.packet.kind+" "+format);return true;
+      });
+      if(!authorized)return json({error:"Report access changed. Refresh the page and try again."},403);
+      return new Response(new Uint8Array(output.bytes).buffer,{headers:{"Content-Type":output.mime,"Content-Disposition":'attachment; filename="'+output.filename+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+    }
     if(name==="admin-recovery"){
       limit("admin-recovery-source:"+clientSource(request));
       // No SMS or identity provider is used; the secret is independently generated with 256 bits of entropy.
