@@ -13,10 +13,25 @@ export function inviteProfile(input:Record<string,unknown>,now:number):InvitePro
  if(email&&(email.length>160||!/^[-+._a-zA-Z0-9]+@[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(email)))throw Error("Enter a valid email or leave it blank.");
  return {name,dateOfBirth,email:email||undefined};
 }
+function activeInviteByToken(s:ControlState,tokenHash:string,now:number):StaffInvite{
+ if(!/^[a-f0-9]{64}$/.test(tokenHash))throw Error("Invitation is invalid or expired.");
+ const i=s.invites.find(i=>i.tokenHash===tokenHash&&i.status==="sent"&&i.expiresAt>now);
+ if(!i||!s.staff.some(a=>a.id===i.issuedBy&&a.roleId==="super"&&a.branchId===null&&a.status==="active"&&!a.mustChangePassword))throw Error("Invitation is invalid or expired.");
+ return i;
+}
+// The SMS link is a 256-bit bearer secret. Only a current, sent invitation may disclose
+// its own assigned mobile number, never the recipient's other details or account records.
+export function staffInvitationContext(s:ControlState,tokenHash:string,now:number){
+ const i=activeInviteByToken(s,tokenHash,now);return {phone:i.phone,expiresAt:i.expiresAt};
+}
+export function staffInvitationPhone(s:ControlState,tokenHash:string,now:number,supplied?:string):string{
+ const phone=activeInviteByToken(s,tokenHash,now).phone;
+ if(supplied){let normalized="";try{normalized=normalizePhone(supplied);}catch{}if(normalized!==phone)throw Error("Invitation is invalid or expired.");}
+ return phone;
+}
 function activeInvite(s:ControlState,tokenHash:string,phone:string,now:number):StaffInvite{
- let normalized="";try{normalized=normalizePhone(phone);}catch{}
- const i=s.invites.find(i=>i.tokenHash===tokenHash&&i.phone===normalized&&i.status==="sent"&&i.expiresAt>now);
- if(!i||!s.staff.some(a=>a.id===i.issuedBy&&a.roleId==="super"&&a.branchId===null&&a.status==="active"&&!a.mustChangePassword))throw Error("Invitation is invalid or expired.");return i;
+ const i=activeInviteByToken(s,tokenHash,now);let normalized="";try{normalized=normalizePhone(phone);}catch{}
+ if(i.phone!==normalized)throw Error("Invitation is invalid or expired.");return i;
 }
 function binding(key:Buffer,tokenHash:string,profile:InviteProfile,password:string){return mac(key,JSON.stringify(["staff-invite-profile",tokenHash,profile.name,profile.dateOfBirth,profile.email||"",password]));}
 export const invitationCode=()=>String(randomInt(0,1000000)).padStart(6,"0");

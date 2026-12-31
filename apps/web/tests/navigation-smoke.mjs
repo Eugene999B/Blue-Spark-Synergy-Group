@@ -15,6 +15,7 @@ assert.equal((await request("/api/exports")).status,404);
 for(const path of ["/api/quote","/api/schedule","/api/penalty","/api/servicing"])assert.equal((await request(path,{})).status,404,path);
 assert.equal((await request("/api/company-profile")).status,404);
 assert.equal((await request("/staff/login")).status,307);
+const unknownInvite=await request("/api/control/staff/invite/context",{token:"a".repeat(64)});assert.equal(unknownInvite.status,400);assert.ok(!("phone" in await unknownInvite.json()));assert.equal((await request("/api/control/staff/invite/context")).status,404);
 const anonymous=await readState();assert.equal(anonymous.viewer,null);assert.ok(!("customers" in anonymous));assert.ok(!("staff" in anonymous));assert.ok(!("audit" in anonymous));
 const actor={name:"CI Institution Admin",phone:"0244000099",password:"CI-Password-Only-2026"};
 assert.equal((await request("/api/control/setup",actor)).status,403);

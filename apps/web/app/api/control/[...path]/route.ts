@@ -1,6 +1,6 @@
 import {shareholderView,hasShareholding,percentageBps,recordSharePosition,prepareDistribution,reviewDistribution,recordDistributionPayment} from "../../../../lib/control/shares";
 import {consumeStaffInviteQuota} from "../../../../lib/control/staff-invite-privacy";
-import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp} from "../../../../lib/control/staff-invitation";
+import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp,staffInvitationContext,staffInvitationPhone} from "../../../../lib/control/staff-invitation";
 import {launchReadiness} from "../../../../lib/control/launch-readiness";
 import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
 import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
@@ -189,12 +189,19 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     if(name==="staff/invite/revoke"){
       return await locked(async state=>{const staff=await actor(state);revokeStaffInvite(state,staff.id,String(body.id||""));return json({ok:true});});
     }
+    if(name==="staff/invite/context"){
+      limit("invite-context:"+clientSource(request));
+      const token=String(body.token||"");
+      if(!/^[a-f0-9]{64}$/.test(token))return json({error:"Invitation is invalid or expired."},400);
+      const hash=createHash("sha256").update(token).digest("hex");
+      return await readControl(state=>json(staffInvitationContext(state,hash,Date.now())));
+    }
     if(name==="staff/invite/otp"){
       if(!staffSmsConfigured())return json({error:"Staff SMS verification is unavailable."},503);
       limit("invite-otp:"+clientSource(request));const token=String(body.token||""),phone=String(body.phone||""),password=String(body.password||"");
       if(!/^[a-f0-9]{64}$/.test(token)||password!==String(body.confirmPassword||"")||password.length<12||password.length>200)return json({error:"Check your invitation and matching passwords."},400);
       const hash=createHash("sha256").update(token).digest("hex"),now=Date.now(),profile=inviteProfile(body,now),code=invitationCode(),key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");
-      const reservation=await locked(state=>{if(!state.smsPolicy?.senderApproved)throw Error("Sender approval is required.");return reserveInviteOtp(state,hash,phone,profile,password,code,key,now);});
+      const reservation=await locked(state=>{if(!state.smsPolicy?.senderApproved)throw Error("Sender approval is required.");return reserveInviteOtp(state,hash,staffInvitationPhone(state,hash,now,phone),profile,password,code,key,now);});
       const sent=await sendStaffInvitationOtp(reservation.phone,code);
       const ok=await locked(state=>finishInviteOtp(state,reservation.inviteId,reservation.id,sent,Date.now()));
       return ok?json({challengeId:reservation.id,expiresAt:reservation.expiresAt}):json({error:"Verification SMS was not accepted. Wait and try again."},502);
@@ -209,9 +216,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(password!==String(body.confirmPassword||"")||password.length<12||password.length>200)return json({error:"Enter matching passwords of at least 12 characters."},400);
       return await locked(async state=>{
         if(name==="staff/invite/accept"){
-          const now=Date.now(),profile=inviteProfile(body,now),key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");
-          if(!verifyInviteOtp(state,hash,phone,profile,password,String(body.challengeId||""),String(body.code||""),key,now))return json({error:"Invalid or expired verification code. Check your SMS or request a new code."},400);
-          acceptStaffInvite(state,hash,phone,password,await hashPassword(password),now,profile);
+          const now=Date.now(),profile=inviteProfile(body,now),key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64"),assignedPhone=staffInvitationPhone(state,hash,now,phone);
+          if(!verifyInviteOtp(state,hash,assignedPhone,profile,password,String(body.challengeId||""),String(body.code||""),key,now))return json({error:"Invalid or expired verification code. Check your SMS or request a new code."},400);
+          acceptStaffInvite(state,hash,assignedPhone,password,await hashPassword(password),now,profile);
         }else acceptStaffRecovery(state,hash,phone,password,await hashPassword(password),Date.now());
         return json({ok:true});
       });

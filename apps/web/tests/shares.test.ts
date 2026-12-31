@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {emptyState,addFirstAdministrator,createStaff,permissionsOf,validStaffAssignment,reserveStaffInvite,finishStaffInvite,acceptStaffInvite,revokeStaffInvite} from "../lib/control/engine.ts";
 import {recordSharePosition,shareholderView,prepareDistribution,reviewDistribution,recordDistributionPayment,percentageBps,allocatedBps} from "../lib/control/shares.ts";
-import {reserveInviteOtp,finishInviteOtp,verifyInviteOtp,inviteProfile} from "../lib/control/staff-invitation.ts";
+import {reserveInviteOtp,finishInviteOtp,verifyInviteOtp,inviteProfile,staffInvitationContext,staffInvitationPhone} from "../lib/control/staff-invitation.ts";
 import {saveAlertRule,captureSmsAlerts,reserveAlertBatch,scheduleSmsAlerts,alertData} from "../lib/control/sms-alerts.ts";
 const now=Date.UTC(2026,11,31,13),pw="Strong-Test-Password-4321",key=Buffer.alloc(32,3),day="2026-12-31";
 function fixture(){
@@ -114,4 +114,21 @@ test("legacy revoked invitations are removed, but aggregate quotas still prevent
  compactStaffInvitations(s,key,now+25*3_600_000);
  assert.deepEqual(s.staffInviteQuota?.buckets,{});
  consumeStaffInviteQuota(s,key,phone,now+25*3_600_000+1);
+});
+
+
+test("secure invitation context pre-fills only the assigned phone and OTP cannot use a different destination",()=>{
+ const {s,admin}=fixture(),hash="f".repeat(64),phone="+233244000005";
+ const invite=reserveStaffInvite(s,admin.id,{name:"Private invite name",phone,roleId:"shareholder",branchId:null,sharePercentage:"10",shareReference:"Private register"},hash,now);
+ assert.throws(()=>staffInvitationContext(s,hash,now),/invalid or expired/);
+ finishStaffInvite(s,invite.id,true,now+1);
+ assert.deepEqual(staffInvitationContext(s,hash,now+2),{phone,expiresAt:invite.expiresAt});
+ assert.equal(staffInvitationPhone(s,hash,now+2),phone);
+ assert.equal(staffInvitationPhone(s,hash,now+2,"0244000005"),phone);
+ assert.throws(()=>staffInvitationPhone(s,hash,now+2,"0244000006"),/invalid or expired/);
+ assert.throws(()=>staffInvitationContext(s,"wrong",now+2),/invalid or expired/);
+ assert.throws(()=>staffInvitationContext(s,"0".repeat(64),now+2),/invalid or expired/);
+ assert.throws(()=>staffInvitationContext(s,hash,invite.expiresAt),/invalid or expired/);
+ admin.status="suspended";assert.throws(()=>staffInvitationContext(s,hash,now+2),/invalid or expired/);admin.status="active";
+ revokeStaffInvite(s,admin.id,invite.id);assert.throws(()=>staffInvitationContext(s,hash,now+3),/invalid or expired/);
 });
