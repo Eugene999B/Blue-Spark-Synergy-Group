@@ -3,12 +3,12 @@
 export type Theme="light"|"dark";
 type Preference={theme:Theme;at:number};
 type ThemeController={sync:()=>Theme;select:(theme:Theme)=>Theme};
-declare global {interface Window {blueSparkThemeV2?:ThemeController}}
+declare global {interface Window {blueSparkThemeV3?:ThemeController}}
 
 // Keep this initializer self-contained: the layout runs its exact source before
 // hydration to prevent a previously saved dark theme flashing on screen.
 export function installThemeController():ThemeController {
- const key="blue-spark-theme-v2",legacy="blue-spark-theme";
+ const key="blue-spark-theme-v3",obsolete=["blue-spark-theme","blue-spark-theme-v2"];
  const host=location.hostname,shared=host==="bluesparksynergygroup.com"||host.endsWith(".bluesparksynergygroup.com");
  let latest:Preference={theme:"light",at:0};
  function parse(value:string|null|undefined):Preference|null{
@@ -42,10 +42,13 @@ export function installThemeController():ThemeController {
   if(shared)try{document.cookie=key+"="+value+"; Domain=bluesparksynergygroup.com; Path=/; Max-Age=31536000; SameSite=Lax; Secure";}catch{}
   apply(theme);window.dispatchEvent(new Event("blue-spark-theme-change"));return theme;
  }
- // Expire the obsolete theme only; never touch authentication, sessions, or other preferences.
- try{localStorage.removeItem(legacy);}catch{}
- try{document.cookie=legacy+"=; Path=/; Max-Age=0; SameSite=Lax; Secure";if(shared)document.cookie=legacy+"=; Domain=bluesparksynergygroup.com; Path=/; Max-Age=0; SameSite=Lax; Secure";}catch{}
- const controller={sync,select};window.blueSparkThemeV2=controller;sync();return controller;
+ // Expire old theme preferences on this browser only; never touch sessions or other settings.
+ // The new version also ignores writes from tabs that still run the older controller.
+ for(const legacy of obsolete){
+  try{localStorage.removeItem(legacy);}catch{}
+  try{document.cookie=legacy+"=; Path=/; Max-Age=0; SameSite=Lax; Secure";if(shared)document.cookie=legacy+"=; Domain=bluesparksynergygroup.com; Path=/; Max-Age=0; SameSite=Lax; Secure";}catch{}
+ }
+ const controller={sync,select};window.blueSparkThemeV3=controller;sync();return controller;
 }
-export function browserThemeController(){return window.blueSparkThemeV2??installThemeController();}
+export function browserThemeController(){return window.blueSparkThemeV3??installThemeController();}
 export const themeBootstrap="("+installThemeController.toString()+")();";
