@@ -64,12 +64,15 @@ export interface Product {
 export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined" | "cancelled";
 export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; portalPhoneConfirmedAt?:string; portalPhoneConfirmedBy?:string; registeredAt?:string; privacyConsentAt?:string; smsServiceConsentAt?:string }
+export const guarantorRelationships=["Family member","Spouse / partner","Friend","Employer","Work colleague","Business associate","Other"] as const;
+export interface GuarantorEvidence {name:string;phone:string;consentRef:string;liabilityPesewas:number;relationship?:string;residentialArea?:string;occupation?:string;identityRef?:string;consentConfirmed?:boolean}
+export type GuarantorInput=GuarantorEvidence&{retainPhoneAt?:number};
 export interface Application {
   manualRatePercent?:string; manualRateReason?:string; termsVersion?:number; createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
   price?: PriceResult; policy?: Product; businessPolicyVersion?:number; identityReviewedBy?:string; cancelledBy?:string; cancelledAt?:string; decisionReason?: string; externalDebtPesewas?:number; incomeEvidenceRef?:string;
-  guarantorEvidence?: {name:string; phone:string; consentRef:string; liabilityPesewas:number}[];
+  guarantorEvidence?:GuarantorEvidence[];
 }
 export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted" | "expired";
 export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus; shareBps?:number; shareReference?:string; otp?:import("./staff-invitation.ts").InviteOtp; otpHistory?:import("./staff-invitation.ts").InviteOtpDelivery[] }
@@ -584,13 +587,44 @@ export function recordIdentityReview(state:ControlState,actorId:string,id:string
   if(!/^[A-Za-z0-9._/-]{4,80}$/.test(reference))throw new Error("Enter an evidence reference, not a Ghana Card number.");
   customer.identityReviewRef=reference;customer.identityReviewedBy=actorId;audit(state,actorId,"customer.identity_review","Independent evidence reference recorded");
 }
-export type ApplicationInput={id?:string;manualRatePercent?:string;manualRateReason?:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;guarantors:number;monthlyIncomePesewas:number;externalDebtPesewas?:number;incomeEvidenceRef?:string;guarantorEvidence?:{name:string;phone:string;consentRef:string;liabilityPesewas:number}[]};
+export type ApplicationInput={id?:string;manualRatePercent?:string;manualRateReason?:string;customerId:string;productId:string;principalPesewas:number;termMonths:number;purpose:string;guarantors:number;monthlyIncomePesewas:number;externalDebtPesewas?:number;incomeEvidenceRef?:string;guarantorEvidence?:GuarantorInput[]};
 export function existingCommitment(state:ControlState,customerId:string,exclude?:string):number {
   let sum=0;for(const a of state.applications.filter(a=>a.customerId===customerId&&a.id!==exclude&&!state.servicing?.accounts.some(ac=>ac.applicationId===a.id&&totalDue(ac)===0)&&["submitted","recommended","approved"].includes(a.status))){
     if(!a.price)throw new Error("Existing application requires a verified pricing review.");
     if(!a.policy||!a.price.schedule?.length)throw new Error("Existing application requires a verified pricing review.");
     const ac=state.servicing?.accounts.find(ac=>ac.applicationId===a.id);const rows=ac?ac.dues.map(d=>({paymentPesewas:d.paymentPesewas-d.principalPaid-d.interestPaid})):a.price.schedule;const date=new Date().toISOString().slice(0,10);const arrears=ac?ac.dues.filter(d=>d.date<date).reduce((n,d)=>n+d.paymentPesewas-d.principalPaid-d.interestPaid,0):0;const monthly=a.policy.frequency==="WEEKLY"?Math.max(0,...rows.map((_,i)=>rows.slice(i,i+4).reduce((total,r)=>total+r.paymentPesewas,0))):Math.max(0,...rows.map(r=>r.paymentPesewas));sum+=Math.max(monthly,arrears)+(ac?.lateInterest?totalDue(ac)-rows.reduce((n,d)=>n+d.paymentPesewas,0):0);
   }return sum;
+}
+// Retain a masked number only from this officer's own existing draft, never from
+// a caller-selected loan or customer. The submitted mask is checked for stale edits.
+export function validateGuarantors(input:GuarantorInput[]|undefined,borrowerPhone:string,principal:number,minimum:number,maximum:number,previous?:GuarantorEvidence[]):GuarantorEvidence[]{
+ const entries=input??[];
+ if(!Array.isArray(entries)||entries.length<minimum||entries.length>maximum)throw new Error("Record "+minimum+"–"+maximum+" guarantors for this product.");
+ const phones=new Set<string>(),retained=new Set<number>();
+ function field(value:unknown,max:number,label:string,min=0){const out=typeof value==="string"?value.trim().replace(/\s+/g," "):"";if(out.length<min||out.length>max)throw new Error(label+" is "+(min?"required":"too long")+".");return out;}
+ return entries.map((g,i)=>{
+  const label="Guarantor "+(i+1)+": ";
+  if(!g||typeof g!=="object")throw new Error(label+"Enter guarantor details.");
+  const name=field(g.name,80,label+"Full name",3);
+  let phone:string;
+  if(g.retainPhoneAt!==undefined){
+   const index=g.retainPhoneAt,prior=Number.isInteger(index)&&index>=0?previous?.[index]:undefined;
+   if(!prior||retained.has(index)||g.phone!==maskPhone(prior.phone))throw new Error(label+"Existing number changed. Reopen the draft or enter the number.");
+   retained.add(index);phone=normalizePhone(prior.phone);
+  }else{try{phone=normalizePhone(typeof g.phone==="string"?g.phone:"");}catch{throw new Error(label+"Enter a valid Ghana mobile number.");}}
+  if(phone===borrowerPhone||phones.has(phone))throw new Error(label+"Use a distinct number different from the borrower.");
+  phones.add(phone);
+  const relationship=field(g.relationship,40,label+"Relationship",3);
+  if(!(guarantorRelationships as readonly string[]).includes(relationship))throw new Error(label+"Choose a relationship to the borrower.");
+  const residentialArea=field(g.residentialArea,100,label+"Town or residential area",3);
+  const occupation=field(g.occupation,100,label+"Occupation");
+  const identityRef=field(g.identityRef,100,label+"Identity evidence reference");
+  const consentRef=field(g.consentRef,100,label+"Consent evidence reference",4);
+  const liabilityPesewas=money(g.liabilityPesewas,label+"Agreed liability");
+  if(liabilityPesewas<=0||liabilityPesewas>principal)throw new Error(label+"Agreed liability must be greater than zero and no more than the loan principal.");
+  if(g.consentConfirmed!==true)throw new Error(label+"Confirm that consent to the stated liability is documented.");
+  return {name,phone,relationship,residentialArea,occupation:occupation||undefined,identityRef:identityRef||undefined,consentRef,liabilityPesewas,consentConfirmed:true};
+ });
 }
 export function saveApplication(state:ControlState,actorId:string,input:ApplicationInput,canonical:CanonicalContract):Application{
   const actor=requirePermission(state,actorId,"lending.originate");
@@ -603,8 +637,8 @@ export function saveApplication(state:ControlState,actorId:string,input:Applicat
   const previous=input.id?state.applications.find(a=>a.id===input.id&&a.status==="draft"&&a.originatedBy===actorId):null;
   if(input.id&&!previous)throw new Error("Only your own draft can be edited.");
   const purpose=input.purpose.trim().replace(/\s+/g," ");if(purpose.length<3||purpose.length>140)throw new Error("Enter the purpose of the loan.");
-  const evidence=(input.guarantorEvidence||[]).map(g=>({name:cleanName(g.name),phone:normalizePhone(g.phone),consentRef:String(g.consentRef||"").trim(),liabilityPesewas:money(g.liabilityPesewas,"Guarantor liability")}));
-  if(evidence.length<product.minGuarantors||evidence.length>businessPolicy.maxGuarantors||new Set(evidence.map(g=>g.phone)).size!==evidence.length||evidence.some(g=>g.phone===customer.phone||g.consentRef.length<4||g.consentRef.length>100||g.liabilityPesewas<=0||g.liabilityPesewas>input.principalPesewas))throw new Error("Record distinct guarantors with consent evidence and liability amounts.");
+  if(previous&&previous.customerId!==customer.id)throw new Error("The borrower on an existing loan cannot be changed.");
+  const evidence=validateGuarantors(input.guarantorEvidence,customer.phone,input.principalPesewas,product.minGuarantors,businessPolicy.maxGuarantors,previous?.guarantorEvidence);
   if(!Number.isSafeInteger(input.monthlyIncomePesewas)||input.monthlyIncomePesewas<=0||input.monthlyIncomePesewas>10_000_000_000)throw new Error("Enter the customer's monthly income.");
   const external=money(input.externalDebtPesewas??0,"External monthly debt");
   const incomeEvidence=String(input.incomeEvidenceRef||"").trim().slice(0,100);
@@ -625,7 +659,7 @@ export function submitApplication(state:ControlState,actorId:string,applicationI
   const businessPolicy=assertProductPolicy(state,product);
   if(!servicingPolicyReady(product))throw new Error("Revise the product with supported repayment terms before submitting.");
   const pricingProduct=applicationProduct(product,app.manualRatePercent,app.manualRateReason);
-  if(app.guarantorEvidence.length<product.minGuarantors||app.guarantorEvidence.length>businessPolicy.maxGuarantors)throw new Error("Guarantor count is outside the current institution policy.");
+  validateGuarantors(app.guarantorEvidence,customer.phone,app.principalPesewas,product.minGuarantors,businessPolicy.maxGuarantors);
   const price=priceProduct(pricingProduct,app.principalPesewas,app.termMonths,app.monthlyIncomePesewas,canonical,app.externalDebtPesewas+existingCommitment(state,app.customerId,app.id));
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
   app.updatedAt=new Date().toISOString();app.price=price;app.businessPolicyVersion=businessPolicy.version;app.identityReviewedBy=verified.verifiedBy;app.policy=structuredClone(pricingProduct);app.feePesewas=price.processingFeePesewas;app.interestPesewas=price.interestPesewas;app.repaymentPesewas=price.repaymentPesewas;app.status="submitted";app.reviewedBy=null;app.decidedBy=null;

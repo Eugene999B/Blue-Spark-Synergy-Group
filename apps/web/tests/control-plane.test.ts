@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {portal} from "../lib/control/customer-portal.ts";
 import {
   addFirstAdministrator, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, type BusinessLimits, acceptStaffInvite, acceptStaffRecovery, reserveStaffInvite, reserveStaffRecovery, revokeStaffInvite, finishStaffInvite, finishStaffRecovery, INVITE_LIFETIME_MS, RECOVERY_LIFETIME_MS, inviteStatus, blankProduct, createCustomer, createRole, createStaff, cancelApplication, setupAllowedForEnvironment, decideApplication, decideProduct, emptyState,
-  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, applicationProduct, canOriginate, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
+  publishedCompany, saveOrganization, flatInterestPesewas, publicState, mulBps, penaltyPesewas, priceProduct, applicationProduct, canOriginate, reviewApplication, recordIdentityReview, setCustomerActive, type CanonicalContract, validateGuarantors, saveApplication, saveProduct, setStaffStatus, submitApplication, submitProduct
 } from "../lib/control/engine.ts";
 
 const password = "Correct-Horse-12";
@@ -71,9 +71,26 @@ const customer = createCustomer(state, officer.id, { name: "Akua Mensah", phone:
 const manager = createStaff(state, admin.id, { name: "Kojo Asare", phone: "0504000092", roleId: "manager", branchId: branch.id, password }, "hash-manager");
 assert.throws(()=>recordIdentityReview(state,officer.id,customer.id,"REF-001"),/Independent/);
 recordIdentityReview(state,head.id,customer.id,"REF-001");
-const inputLoan={customerId:customer.id,productId:draft.id,principalPesewas:100000,termMonths:3,purpose:"Stock",guarantors:1,monthlyIncomePesewas:250000,externalDebtPesewas:0,incomeEvidenceRef:"INCOME-001",guarantorEvidence:[{name:"Test Guarantor",phone:"0554000132",consentRef:"CONSENT-001",liabilityPesewas:100000}]};
+const inputLoan={customerId:customer.id,productId:draft.id,principalPesewas:100000,termMonths:3,purpose:"Stock",guarantors:1,monthlyIncomePesewas:250000,externalDebtPesewas:0,incomeEvidenceRef:"INCOME-001",guarantorEvidence:[{name:"Test Guarantor",phone:"0554000132",relationship:"Friend",residentialArea:"Madina, Accra",occupation:"Trader",identityRef:"FILE-001",consentConfirmed:true,consentRef:"CONSENT-001",liabilityPesewas:100000}]};
 assert.throws(()=>saveApplication(state,manager.id,inputLoan,flatContract),/permission/);
 const application=saveApplication(state,officer.id,inputLoan,flatContract);
+assert.equal(application.guarantorEvidence?.[0].relationship,"Friend");
+assert.equal(application.guarantorEvidence?.[0].residentialArea,"Madina, Accra");
+assert.equal(application.guarantorEvidence?.[0].occupation,"Trader");
+assert.equal(application.guarantorEvidence?.[0].identityRef,"FILE-001");
+assert.equal(application.guarantorEvidence?.[0].consentConfirmed,true);
+const masked=publicState(state,officer).applications.find(a=>a.id===application.id)!.guarantorEvidence![0].phone;
+assert.ok(masked.includes("****"));
+assert.notEqual(masked,application.guarantorEvidence![0].phone);
+const retained=saveApplication(state,officer.id,{...inputLoan,id:application.id,guarantorEvidence:[{...inputLoan.guarantorEvidence[0],phone:masked,retainPhoneAt:0,occupation:"Shop owner"}]},flatContract);
+assert.equal(retained.guarantorEvidence?.[0].phone,"+233554000132");
+assert.equal(retained.guarantorEvidence?.[0].occupation,"Shop owner");
+assert.ok(!("retainPhoneAt" in retained.guarantorEvidence![0]));
+assert.throws(()=>saveApplication(state,officer.id,{...inputLoan,guarantorEvidence:[{...inputLoan.guarantorEvidence[0],phone:masked,retainPhoneAt:0}]},flatContract),/Existing number changed/);
+assert.throws(()=>saveApplication(state,officer.id,{...inputLoan,id:application.id,guarantorEvidence:[{...inputLoan.guarantorEvidence[0],phone:masked,retainPhoneAt:2}]},flatContract),/Existing number changed/);
+for(const [patch,pattern] of [[{relationship:""},/Relationship/],[{residentialArea:""},/Town/],[{consentConfirmed:false},/Confirm/],[{liabilityPesewas:100001},/liability/],[{phone:customer.phone},/distinct/]] as const)assert.throws(()=>saveApplication(state,officer.id,{...inputLoan,guarantorEvidence:[{...inputLoan.guarantorEvidence[0],...patch}]},flatContract),pattern);
+assert.throws(()=>validateGuarantors([inputLoan.guarantorEvidence[0],inputLoan.guarantorEvidence[0]],customer.phone,100000,1,2),/distinct/);
+
 assert.throws(()=>submitApplication(state,officer.id,application.id,flatContract),/Verified customer identity/);
 portal(state).kyc.push({customerId:customer.id,requestedAt:new Date().toISOString(),status:"verified",method:"authorized_biometric",reference:"AUTHORIZED-FIXTURE",verifiedBy:head.id,verifiedAt:new Date().toISOString()});
 recordIdentityReview(state,manager.id,customer.id,"REF-LEGACY");
