@@ -1,3 +1,4 @@
+import {resolveApplicationProduct,createLoanType,loanTypes} from "../../../../lib/control/engine";
 import {buildReport} from "../../../../lib/control/export-report";
 import {renderReport} from "../../../../lib/control/export-formats";
 import {canBuildReport,type ReportFormat} from "../../../../lib/control/export-model";
@@ -39,14 +40,14 @@ function json(body: unknown, status = 200, extra?: { name: string; value: string
 }
 const attempts = new Map<string, number[]>();
 function clientSource(request:Request){const last=(request.headers.get("x-forwarded-for")||"").split(",").at(-1)?.trim()||"";return isIP(last)?last:"unknown-proxy";}
-function limit(key: string) {
+function limit(key: string,maximum=8) {
   const now = Date.now();
   if (attempts.size >= 10000) {
     for (const [k, values] of attempts) if (!values.some(at => now - at < 10 * 60_000)) attempts.delete(k);
     if (attempts.size >= 10000 && !attempts.has(key)) throw new Error("Too many attempts. Wait and try again.");
   }
   const recent = (attempts.get(key) || []).filter(at => now - at < 10 * 60_000);
-  if (recent.length >= 8) throw new Error("Too many attempts. Wait and try again.");
+  if (recent.length >= maximum) throw new Error("Too many attempts. Wait and try again.");
   recent.push(now);
   attempts.set(key, recent);
 }
@@ -329,7 +330,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     if(name==="applications"||name==="applications/submit"||name==="applications/preview"){
       if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")return json({error:"Customer onboarding and lending are not enabled."},403);
-      const input:ApplicationInput={manualRatePercent:body.manualRatePercent===undefined?undefined:String(body.manualRatePercent),manualRateReason:body.manualRateReason===undefined?undefined:String(body.manualRateReason),id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
+      const input:ApplicationInput={loanTerms:body.loanTerms===undefined?undefined:body.loanTerms as ApplicationInput["loanTerms"],manualRatePercent:body.manualRatePercent===undefined?undefined:String(body.manualRatePercent),manualRateReason:body.manualRateReason===undefined?undefined:String(body.manualRateReason),id:body.id?String(body.id):undefined,customerId:String(body.customerId||""),productId:String(body.productId||""),principalPesewas:Number(body.principalPesewas),termMonths:Number(body.termMonths),purpose:String(body.purpose||""),guarantors:0,monthlyIncomePesewas:Number(body.monthlyIncomePesewas),externalDebtPesewas:Number(body.externalDebtPesewas),incomeEvidenceRef:String(body.incomeEvidenceRef||""),guarantorEvidence:Array.isArray(body.guarantorEvidence)?body.guarantorEvidence as ApplicationInput["guarantorEvidence"]:[]};
 
       const checked=await readControl(async state=>{
         const staff=await actor(state);if(!canOriginate(staff.roleId,permissionsOf(state,staff)))throw new Error("Not authorized");
@@ -337,22 +338,20 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         const app=id?state.applications.find(a=>a.id===id&&a.status==="draft"&&a.originatedBy===staff.id):undefined;
         if(id&&!app)throw new Error("Only your own draft may be changed.");
         const target=name==="applications/submit"?app:input;if(!target)throw new Error("Draft not found.");
-        const product=state.products.find(p=>p.id===target.productId&&p.status==="approved"&&p.pricingVerified);if(!product)throw new Error("Choose a verified approved product.");
-        assertProductPolicy(state,product);
-        if(!servicingPolicyReady(product))throw new Error("Revise the product to use supported repayment terms before preparing a loan.");
+        const resolved=resolveApplicationProduct(state,target);const product=resolved.product;
         const customer=state.customers.find(c=>c.id===target.customerId&&c.active);
         if(!customer||!(permissionsOf(state,staff).includes("scope.all")&&staff.branchId===null)&&customer.branchId!==staff.branchId)throw new Error("Customer unavailable.");
-        const pricingProduct=applicationProduct(product,target.manualRatePercent,target.manualRateReason);
+        const pricingProduct=product;
         const commitment=existingCommitment(state,customer.id,app?.id);
-        return {product,pricingProduct,app,target,commitment,staffId:staff.id};
+        return {product,pricingProduct,policyVersion:resolved.businessPolicy.version,app,target,commitment,staffId:staff.id};
       });
-      if(name==="applications/preview")limit("loan-preview:"+checked.staffId);
+      if(name==="applications/preview")limit("loan-preview:"+checked.staffId,60);
       const contract=await canonicalContract(checked.pricingProduct,checked.target.principalPesewas,checked.target.termMonths);
       if(name==="applications/preview")return json(priceProduct(checked.pricingProduct,input.principalPesewas,input.termMonths,input.monthlyIncomePesewas,contract,(input.externalDebtPesewas||0)+checked.commitment));
       return locked(async (state,vault)=>{
         const staff=await actor(state);if(staff.id!==checked.staffId)throw new Error("Sign in again.");
         if(process.env.REAL_CUSTOMER_DATA_ENABLED!=="true")throw new Error("Customer onboarding and lending are not enabled.");
-        if(JSON.stringify(state.products.find(p=>p.id===checked.product.id))!==JSON.stringify(checked.product)||checked.app&&JSON.stringify(state.applications.find(a=>a.id===checked.app?.id))!==JSON.stringify(checked.app))throw new Error("File or product changed while pricing. Review again.");
+        const current=resolveApplicationProduct(state,checked.target);if(current.businessPolicy.version!==checked.policyVersion||JSON.stringify(current.product)!==JSON.stringify(checked.product)||checked.app&&JSON.stringify(state.applications.find(a=>a.id===checked.app?.id))!==JSON.stringify(checked.app))throw new Error("File or lending policy changed while pricing. Review again.");
         if(name==="applications/submit"){
           const app=checked.app!;assertCaseReady(state,app.customerId);const profile=await loadProfile(state,app.customerId,vault);if(!profile)throw new Error("Complete customer details first.");
           if(app.monthlyIncomePesewas>profile.monthlyIncomePesewas||Number(app.externalDebtPesewas)<profile.monthlyDebtPesewas)throw new Error("Reconcile loan income and debt with the customer profile.");
@@ -364,8 +363,10 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
           return json({ok:true});
         }
         const requestId=String(body.customerRequestId||"");
-        const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&(!r.productId||r.productId===input.productId)&&["new","reviewing","needs_info"].includes(r.status)):undefined;
-        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.productId&&(request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths||Number(checked.pricingProduct.annualRatePercent)!==Number(checked.product.annualRatePercent))))throw new Error("The customer request changed. Review it again.");
+        const availableType=(id:string)=>loanTypes(state).some(t=>t.id===id);
+        const legacyAvailable=(id:string)=>state.products.some(p=>p.id===id&&p.status==="approved"&&p.pricingVerified&&servicingPolicyReady(p)&&!p.id.startsWith("bs-test-v1-"));
+        const request=requestId?portal(state).requests.find(r=>r.id===requestId&&r.customerId===input.customerId&&(!r.productId||r.productId===input.productId||!availableType(r.productId)&&!legacyAvailable(r.productId)&&availableType(input.productId))&&["new","reviewing","needs_info"].includes(r.status)):undefined;
+        if(requestId&&(!request||request.assignedTo&&request.assignedTo!==staff.id||input.id||request.productId&&legacyAvailable(request.productId)&&(request.principalPesewas!==input.principalPesewas||request.termMonths!==input.termMonths||Number(checked.pricingProduct.annualRatePercent)!==Number(state.products.find(p=>p.id===request.productId)?.annualRatePercent))))throw new Error("The customer request changed. Review it again.");
         const application=saveApplication(state,staff.id,input,contract);
         if(request){request.status="linked";request.applicationId=application.id;request.assignedTo=staff.id;record(state,staff.id,"portal.loan_link",request.id);}
         return json({ok:true,id:application.id});
@@ -381,6 +382,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     return await locked(async (state,vault) => {
       const staff = await actor(state);
+      if(name==="loan-types/create")return json(createLoanType(state,staff.id,String(body.name||"")));
       const perms=permissionsOf(state,staff);
       const pdf=(bytes:Buffer,filename:string,mime="application/pdf")=>new Response(new Uint8Array(bytes).buffer,{headers:{"Content-Type":mime,"Content-Disposition":'attachment; filename="'+filename+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox"}});
       if(name==="servicing/mapping"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");saveMapping(state,staff,perms,body.mapping as Mapping);return json({ok:true});}

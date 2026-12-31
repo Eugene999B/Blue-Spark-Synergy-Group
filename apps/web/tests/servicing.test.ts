@@ -136,3 +136,22 @@ test("settled loan corrections cannot reopen a deactivated customer or closed br
  assert.equal(reversal.status,"pending");assert.equal(outstanding(s.servicing!.accounts[0]),0);
  s.customers[0].active=true;post(reversal);assert.equal(outstanding(s.servicing!.accounts[0]),120000);
 });
+
+test("new one-time and recurring late terms survive actual release, payment, and reversal",()=>{
+ for(const mode of ["ONCE","RECURRING"] as const){
+  const {s,maker,reviewer,rp,mp,tx,data,a,plan}=fixture(true);
+  a.policy!.lateMode=mode;a.policy!.lateAnnualRatePercent="8";a.policy!.lateIntervalDays=mode==="RECURRING"?10:0;
+  plan.revision=revisionOf(a);for(const d of data.issued)d.revision=revisionOf(a);
+  const post=(t:ReturnType<typeof tx>)=>reviewTransaction(s,reviewer,rp,t.id,true,"",true);
+  post(tx("release",94000,"MODE-REL-"+mode));
+  const ac=s.servicing!.accounts[0];assert.equal(ac.lateInterest?.mode,mode);
+  const elapsed=Math.max(0,Math.floor((Date.parse(today)-Date.parse(ac.dues[0].date))/86400000)-5);
+  const expected=4000*(mode==="ONCE"?Math.min(1,elapsed):Math.floor(elapsed/10));
+  assert.equal(lateInterestDue(ac,today),expected);
+  const p=tx("payment",expected+20000,"MODE-PAY-"+mode);post(p);
+  assert.equal(p.lateInterestPesewas,expected);assert.equal(p.principalPesewas,10000);assert.equal(lateInterestDue(ac,today),0);
+  data.evidence.push({id:"mode-proof",customerId:"c",applicationId:a.id,kind:"transaction-proof",mime:"application/pdf",size:10,createdAt:today,createdBy:maker.id});
+  const reversal=createTransaction(s,maker,[...mp,"lending.reverse"],{id:a.id,kind:"reversal",amountPesewas:p.amountPesewas,date:today,method:"bank",reference:"MODE-REVERSE-"+mode,evidenceId:"mode-proof",reversesId:p.id,correctionReason:"External payment reversed",attested:true});
+  post(reversal);assert.equal(lateInterestDue(ac,today),expected);assert.equal(outstanding(ac),120000+expected);assert.equal(ac.lateInterest?.mode,mode);
+ }
+});

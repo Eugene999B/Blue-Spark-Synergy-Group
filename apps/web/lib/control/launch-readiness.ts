@@ -1,4 +1,4 @@
-import {canOriginate,permissionsOf,productMatchesPolicy,servicingPolicyReady,validStaffAssignment,type ControlState,type Staff} from "./engine.ts";
+import {canOriginate,permissionsOf,loanTypes,validStaffAssignment,type ControlState,type Staff} from "./engine.ts";
 type Status="ready"|"attention"|"blocked";
 export type ReadinessCheck={id:string;group:string;title:string;status:Status;detail:string;href?:string;action?:string};
 export type ReadinessFlags={customerData:boolean;recording:boolean;staffSms:boolean;customerSms:boolean;noticeSms:boolean;kycEvidence:boolean;pricingConfigured:boolean;workerConfigured:boolean;manualPosting:boolean;now:number};
@@ -9,7 +9,7 @@ export function launchReadiness(s:ControlState,viewer:Staff,f:ReadinessFlags){
  const add=(id:string,group:string,title:string,status:Status,detail:string,href?:string,action?:string)=>checks.push({id,group,title,status,detail,href,action});
  const staff=s.staff.filter(st=>real(st.id)&&validStaffAssignment(s,st)&&!st.mustChangePassword);
  const branches=s.branches.filter(b=>real(b.id)&&b.active),policy=s.businessPolicies.find(p=>real(p.id)&&p.status==="approved");
- const products=s.products.filter(p=>real(p.id)&&p.status==="approved"&&p.pricingVerified&&productMatchesPolicy(p,policy)&&servicingPolicyReady(p));
+ const products=loanTypes(s);
  const can=(st:Staff,p:string)=>permissionsOf(s,st).some(q=>q===p);
  // A real branch needs separate people for originator, reviewer, cashier and finance confirmation.
  const branchRows=branches.map(b=>{
@@ -35,7 +35,7 @@ export function launchReadiness(s:ControlState,viewer:Staff,f:ReadinessFlags){
  add("branches","People & access","Active real branches",branches.length?"ready":"blocked",branches.length+" real active branch(es). Synthetic branches do not qualify.","/settings?tab=branches","Manage branches");
  add("staff","People & access","Independent approval & payment roles",branches.length&&branchRows.every(b=>b.lending&&b.transaction)&&head&&kycReview?"ready":"blocked",branchRows.length?branchRows.filter(b=>b.lending&&b.transaction).length+" / "+branchRows.length+" branches have distinct loan reviewers and transaction checkers."+(head?"":" Independent Head Office approver missing.")+(kycReview?"":" Independent KYC reviewer missing."):"Create a real branch and assign genuine staff first.","/settings?tab=staff","Manage staff");
  add("policy","Lending & verification","Approved business lending policy",policy?"ready":"blocked",policy?"Approved policy v"+policy.version+" is available.":"A real institution policy must be independently approved.","/settings?tab=business-policy","Business policy");
- add("products","Lending & verification","Validated loan products",products.length?"ready":"blocked",products.length+" real approved product(s) with verified schedules and supported servicing terms.","/settings?tab=products","Products and rates");
+ add("products","Lending & verification","Loan types and individual terms",products.length?"ready":"blocked",products.length+" loan types available. The system validates each loan repayment schedule before approval.","/operations?new=1","Create loan");
  add("pricing","Lending & verification","Private pricing service",f.pricingConfigured?"ready":"blocked",f.pricingConfigured?"Private pricing connection configured; a live contract quote still needs verification.":"Private authoritative pricing configuration is missing.","/operations?new=1","Loan creation");
  add("terms","Lending & verification","Approved agreement text",terms?"ready":"blocked",terms?"Versioned agreement terms are published. Legal and auditor review remains required.":"Publish reviewed real loan agreement terms.","/settings?tab=terms","Agreement terms");
  add("kyc","Lending & verification","Authorized biometric result evidence",f.kycEvidence?"attention":"blocked",f.kycEvidence?"Evidence recording enabled. Verify the authorized provider and process before release.":"Authorized verification evidence is not commissioned. Customer data capture is not biometric verification.","/settings?tab=customer-services","Identity review");
