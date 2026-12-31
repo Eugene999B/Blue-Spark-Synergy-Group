@@ -178,7 +178,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
         return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null,sharePercentage:body.sharePercentage,shareReference:body.shareReference},tokenHash,Date.now());
       });
-      const sent=await sendStaffLink(invite.phone,token,"invite");
+      const sent=await sendStaffLink(invite.phone,token,"invite",invite.name);
       const activated=await locked(state=>finishStaffInvite(state,invite.id,sent,Date.now()));
       if(sent&&!activated)return json({error:"Invitation is no longer active. Review the invitation list."},409);
       return activated?json({ok:true,id:invite.id,expiresAt:invite.expiresAt}):json({error:"SMS was not accepted. No account was created. Try again after checking the SMS service."},502);

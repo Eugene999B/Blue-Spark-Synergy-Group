@@ -2,8 +2,9 @@
 import SupportInbox from "./support-inbox";
 import CustomerWorkspace from "./customer-workspace";
 import AuthFrame from "../../components/auth-frame";
-import { COMPANY_ORIGIN, CUSTOMER_ORIGIN } from "../../lib/portal-origins";
+import { COMPANY_ORIGIN, CUSTOMER_ORIGIN, STAFF_ORIGIN } from "../../lib/portal-origins";
 import SmsCentre from "./sms-centre";
+import {staffInvitationIntro,staffInvitationMessage,invitationSmsSegments} from "../../lib/control/staff-invite-message";
 import SmsAlerts from "./sms-alerts";
 import LaunchReadiness from "./launch-readiness";
 import Shareholders from "./shareholders";
@@ -300,13 +301,14 @@ function StaffForm({state,onSaved,onError}:{state:State;canGrantAdmin:boolean;on
  async function invite(e:FormEvent){e.preventDefault();setBusy(true);try{await call("staff/invite",{...form,branchId:needsBranch?form.branchId:null});setForm({...form,name:"",phone:"",currentPassword:"",sharePercentage:"",shareReference:""});await onSaved("Invitation sent. It expires in four hours.");}catch(e){onError(e instanceof Error?e.message:"Invitation failed");}finally{setBusy(false);}}
  return <div><div className="bs-section-head"><div><h2>Staff and administrators</h2><p>Invite staff and shareholders to complete their own profiles and verify their phones.</p></div><span className={"bs-status "+(state.smsEnabled?"active":"")}>{state.smsEnabled?"SMS ready":state.smsConfigured?"Sender approval pending":"SMS not connected"}</span></div>
  <form className="bs-invite-form" onSubmit={invite}><h3><Send size={18}/> New invitation</h3><div className="st-fields">
-   <label><span>Reference name (optional)</span><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/></label>
+   <label><span>Reference name (optional)</span><input maxLength={80} placeholder="e.g. Eugene Appiah" value={form.name} onChange={e=>setForm({...form,name:e.target.value})}/><small className="bs-help">Used to personalize the invitation SMS.</small></label>
    <label><span>Mobile number</span><input required type="tel" inputMode="tel" value={form.phone} onChange={e=>setForm({...form,phone:e.target.value})} placeholder="05X XXX XXXX"/></label>
    <label><span>Role</span><select value={form.roleId} onChange={e=>setForm({...form,roleId:e.target.value,branchId:""})}>{state.roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>
    {needsBranch&&<label><span>Branch</span><select required value={form.branchId} onChange={e=>setForm({...form,branchId:e.target.value})}><option value="">Choose branch</option>{state.branches.filter(b=>b.active&&!b.id.startsWith("bs-test-v1-")).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
    <label><span>Ownership percentage (%) {form.roleId==="shareholder"?"":"— optional"}</span><input type="number" min={form.roleId==="shareholder"?"0.01":"0"} max="100" step=".01" required={form.roleId==="shareholder"} value={form.sharePercentage} onChange={e=>setForm({...form,sharePercentage:e.target.value})} placeholder="e.g. 10"/></label>
    {Number(form.sharePercentage)>0&&<label><span>Ownership register reference</span><input required value={form.shareReference} onChange={e=>setForm({...form,shareReference:e.target.value})}/></label>}
    <label><span>Confirm your password</span><input required type="password" autoComplete="current-password" value={form.currentPassword} onChange={e=>setForm({...form,currentPassword:e.target.value})}/></label></div>
+   <div className="bs-invite-preview"><div><strong><Send size={15}/> Invitation SMS preview</strong><small>{invitationSmsSegments(staffInvitationMessage(form.name,"0".repeat(64)))} estimated SMS segments</small></div><p>{staffInvitationIntro(form.name)}</p><span>{STAFF_ORIGIN}/staff/invitation#…</span><small>Only the recipient receives their unique activation link.</small></div>
    {form.roleId==="super"&&<p className="bs-help">This invitation grants full administrative access after activation.</p>}
    <button className="st-primary" type="submit" disabled={busy||!state.smsEnabled}>{busy?"Sending…":"Send invitation"}<ArrowRight size={17}/></button><span className="bs-help"> Valid for 4 hours. {!state.smsEnabled&&<a href="/settings?tab=sms">SMS settings</a>}</span>
  </form>

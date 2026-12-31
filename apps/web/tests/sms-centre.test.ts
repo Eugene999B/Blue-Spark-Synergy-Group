@@ -48,3 +48,20 @@ test("dispatch rechecks eligibility; rejection can be retried; cancellation stop
  actionSmsCampaign(s,admin,next.id,"cancel",now+5);
  assert.equal(reserveSmsBatch(s,admin,next.id,true,true,now+6).batch.length,0);
 });
+
+import {staffInvitationIntro,staffInvitationMessage,invitationSmsSegments} from "../lib/control/staff-invite-message.ts";
+test("staff and shareholder invitations address the reference name and preserve the secure activation link",()=>{
+ const token="ab".repeat(32),message=staffInvitationMessage("Eugene Appiah",token);
+ assert.equal(message,"Dear Eugene Appiah, welcome to Blue Spark Synergy Group. Click this link to activate your account within 4 hours:\nhttps://staff.bluesparksynergygroup.com/staff/invitation#"+token);
+ assert.equal(invitationSmsSegments(message),2);
+ assert.equal(invitationSmsSegments(staffInvitationMessage("A".repeat(80),token)),2);
+ assert.ok(staffInvitationIntro(undefined).startsWith("Hello,"));
+ assert.ok(staffInvitationIntro("Invited account").startsWith("Hello,"));
+ assert.ok(staffInvitationIntro("  Eugene\n  Appiah  ").startsWith("Dear Eugene Appiah,"));
+ assert.ok(staffInvitationIntro("Kwabɛna O’Neill").startsWith("Dear Kwabɛna O'Neill,"));
+ assert.ok(invitationSmsSegments(staffInvitationMessage("Kwabɛna O’Neill",token))>2);
+ assert.throws(()=>staffInvitationMessage("Eugene","bad token"),/Invalid invitation token/);
+ assert.equal(invitationSmsSegments("A".repeat(160)),1);
+ assert.equal(invitationSmsSegments("A".repeat(161)),2);
+ assert.equal(invitationSmsSegments("A".repeat(159)+"^"),2);
+});
