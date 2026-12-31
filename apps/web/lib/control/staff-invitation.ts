@@ -1,0 +1,39 @@
+import {createHmac,randomInt,randomUUID,timingSafeEqual} from "node:crypto";
+import type {ControlState,StaffInvite} from "./engine";
+import {normalizePhone,checkPassword} from "./engine.ts";
+export type InviteProfile={name:string;dateOfBirth:string;email?:string};
+export type InviteOtp={id:string;digest:string;profileDigest:string;issuedAt:number;expiresAt:number;attempts:number;sends:number;status:"sending"|"sent"|"failed"|"verified"};
+const mac=(key:Buffer,value:string)=>createHmac("sha256",key).update(value).digest("hex");
+const equal=(a:string,b:string)=>a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+export function inviteProfile(input:Record<string,unknown>,now:number):InviteProfile{
+ const name=String(input.name||"").trim().replace(/\s+/g," "),dateOfBirth=String(input.dateOfBirth||""),email=String(input.email||"").trim();
+ const today=new Date(now).toISOString().slice(0,10);
+ if(name.length<3||name.length>80)throw Error("Enter your full name.");
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)||!Number.isFinite(Date.parse(dateOfBirth))||new Date(dateOfBirth).toISOString().slice(0,10)!==dateOfBirth||dateOfBirth>=today||dateOfBirth<"1900-01-01")throw Error("Enter your valid date of birth.");
+ if(email&&(email.length>160||!/^[-+._a-zA-Z0-9]+@[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(email)))throw Error("Enter a valid email or leave it blank.");
+ return {name,dateOfBirth,email:email||undefined};
+}
+function activeInvite(s:ControlState,tokenHash:string,phone:string,now:number):StaffInvite{
+ let normalized="";try{normalized=normalizePhone(phone);}catch{}
+ const i=s.invites.find(i=>i.tokenHash===tokenHash&&i.phone===normalized&&i.status==="sent"&&i.expiresAt>now);
+ if(!i||!s.staff.some(a=>a.id===i.issuedBy&&a.roleId==="super"&&a.branchId===null&&a.status==="active"&&!a.mustChangePassword))throw Error("Invitation is invalid or expired.");return i;
+}
+function binding(key:Buffer,tokenHash:string,profile:InviteProfile,password:string){return mac(key,JSON.stringify(["staff-invite-profile",tokenHash,profile.name,profile.dateOfBirth,profile.email||"",password]));}
+export const invitationCode=()=>String(randomInt(0,1000000)).padStart(6,"0");
+export function reserveInviteOtp(s:ControlState,tokenHash:string,phone:string,profile:InviteProfile,password:string,code:string,key:Buffer,now:number){
+ if(key.length!==32)throw Error("Phone verification is not configured.");
+ const invite=activeInvite(s,tokenHash,phone,now);checkPassword(password,s.security.passwordMinLength);
+ if(password.includes(invite.phone.slice(-9)))throw Error("Password must not contain the phone number.");
+ if(invite.otp&&((now-invite.otp.issuedAt<60_000)||invite.otp.sends>=3))throw Error("Wait a minute before requesting a new code. Up to three codes per invitation.");
+ const id=randomUUID(),expiresAt=Math.min(now+300_000,invite.expiresAt);
+ invite.otp={id,digest:mac(key,JSON.stringify(["staff-invite-otp",tokenHash,id,code])),profileDigest:binding(key,tokenHash,profile,password),issuedAt:now,expiresAt,attempts:0,sends:(invite.otp?.sends||0)+1,status:"sending"};
+ return {inviteId:invite.id,id,phone:invite.phone,expiresAt};
+}
+export function finishInviteOtp(s:ControlState,inviteId:string,id:string,sent:boolean,now:number){const i=s.invites.find(x=>x.id===inviteId),o=i?.otp;if(!i||!o||o.id!==id||o.status!=="sending"||i.status!=="sent")return false;o.status=sent&&now<o.expiresAt?"sent":"failed";if(o.status==="failed")o.digest="";return o.status==="sent";}
+export function verifyInviteOtp(s:ControlState,tokenHash:string,phone:string,profile:InviteProfile,password:string,id:string,code:string,key:Buffer,now:number){
+ const i=activeInvite(s,tokenHash,phone,now),o=i.otp;
+ if(!o||o.id!==id||o.status!=="sent"||o.expiresAt<=now||o.attempts>=5||key.length!==32)return false;
+ o.attempts++;
+ if(!/^\d{6}$/.test(code)||!equal(o.profileDigest,binding(key,tokenHash,profile,password))||!equal(o.digest,mac(key,JSON.stringify(["staff-invite-otp",tokenHash,id,code]))))return false;
+ o.status="verified";o.digest="";o.profileDigest="";return true;
+}

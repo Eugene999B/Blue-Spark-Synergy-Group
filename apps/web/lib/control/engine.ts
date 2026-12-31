@@ -1,3 +1,4 @@
+import {assertShareAllocation,recordSharePosition,percentageBps,type ShareData} from "./shares.ts";
 import {totalDue} from "./late-interest.ts";
 import type {ServicingData} from "./servicing";
 import type {CaseData} from "./case-files";
@@ -28,7 +29,7 @@ export interface Branch { id: string; code: string; name: string; active: boolea
 export interface Staff {
   id: string; name: string; phone: string; roleId: string; branchId: string | null;
   status: StaffStatus; passwordHash: string; failedAttempts: number; lockedUntil: number | null;
-  mustChangePassword: boolean; createdBy: string | null; sessionVersion?: string;
+  mustChangePassword: boolean; createdBy: string | null; sessionVersion?: string; dateOfBirth?:string; email?:string; phoneVerifiedAt?:string;
 }
 export interface Organization { legalName: string; city: string; address: string; phone: string; registrationNumber: string; publicEmail?: string; supportPhone?:string; supportEmail?:string; whatsapp?:string; supportHours?:string; publishContact?: boolean }
 export interface SecurityPolicy {
@@ -71,9 +72,10 @@ export interface Application {
   guarantorEvidence?: {name:string; phone:string; consentRef:string; liabilityPesewas:number}[];
 }
 export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted" | "expired";
-export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
+export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus; shareBps?:number; shareReference?:string; otp?:import("./staff-invitation.ts").InviteOtp }
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
+  shares?:ShareData;
   publicSupport?:import("./public-support").PublicTicket[];
   syntheticTestData?:{version:number;seededAt:string};
   organization: Organization; security: SecurityPolicy; branches: Branch[]; roles: Role[];
@@ -106,7 +108,8 @@ export function emptyState(): ControlState {
       role("cashier", "Cashier / Teller", "Records externally completed releases and receipts for independent confirmation.", ["lending.disburse","lending.collect","lending.quote"]),
       role("collections", "Collections Officer", "Follows due and overdue instalments.", ["lending.collect","customers.read","customers.support","reports.branch"]),
       role("auditor", "Auditor", "Read-only evidence across branches.", ["audit.read","finance.read","reports.all","customers.read","scope.all"]),
-      role("support", "Customer Support", "Profile and notice support. No credit approval.", ["customers.read","customers.support"])
+      role("support", "Customer Support", "Profile and notice support. No credit approval.", ["customers.read","customers.support"]),
+      role("shareholder", "Shareholder only", "Read-only ownership and aggregate financial workspace; no operational access.", [])
     ],
     staff: [], products: [], businessPolicies: [], customers: [], applications: [], audit: [], invites: [], recoveries: [], usedAdminRecoveryHashes: []
   };
@@ -168,7 +171,7 @@ function actorOf(state: ControlState, actorId: string): Staff {
 }
 export function validStaffAssignment(state:ControlState,staff:Staff):boolean{
   const role=state.roles.find(r=>r.id===staff.roleId);
-  return !!role&&staff.status==="active"&&(staff.branchId===null)===role.permissions.includes("scope.all")&&(staff.branchId===null||state.branches.some(b=>b.id===staff.branchId&&b.active));
+  return !!role&&staff.status==="active"&&(staff.branchId===null)===(role.id==="shareholder"||role.permissions.includes("scope.all"))&&(staff.branchId===null||state.branches.some(b=>b.id===staff.branchId&&b.active));
 }
 export function permissionsOf(state: ControlState, staff: Staff): Permission[] {
   // A stale assignment must never turn a branch-limited role into institution-wide authority.
@@ -263,7 +266,7 @@ export function createStaff(state: ControlState, actorId: string, input: { name:
   if (actor.roleId !== "super") throw new Error("Only a Super Administrator can appoint staff.");
   const grantingAdmin = role.id === "super" || role.permissions.includes("staff.grant_admin");
   if (grantingAdmin && !permissionsOf(state, actor).includes("staff.grant_admin")) throw new Error("Only a Super Administrator can appoint another administrator.");
-  const needsAll = role.permissions.includes("scope.all") || role.id === "super";
+  const needsAll = role.permissions.includes("scope.all") || role.id === "super" || role.id==="shareholder";
   const branchId = needsAll ? null : input.branchId;
   if (!needsAll) {
     if (!branchId || !state.branches.some(b => b.id === branchId && b.active)) throw new Error("Choose an active branch.");
@@ -301,7 +304,7 @@ export function changeStaffAssignment(state:ControlState,actorId:string,staffId:
   const actor=actorOf(state,actorId);if(actor.roleId!=="super"||actor.id===staffId)throw new Error("Another Super Administrator must change your role.");
   const target=state.staff.find(s=>s.id===staffId),role=state.roles.find(r=>r.id===roleId);
   if(!target||!role)throw new Error("Choose a staff member and role.");
-  const all=role.permissions.includes("scope.all");if(all?branchId!==null:!state.branches.some(b=>b.id===branchId&&b.active))throw new Error(all?"Use all-branch access for this role.":"Choose an active branch.");
+  const all=role.id==="shareholder"||role.permissions.includes("scope.all");if(all?branchId!==null:!state.branches.some(b=>b.id===branchId&&b.active))throw new Error(all?"Use all-branch access for this role.":"Choose an active branch.");
   if(target.roleId==="super"&&target.status==="active"&&roleId!=="super"&&!state.staff.some(s=>s.id!==staffId&&s.roleId==="super"&&s.status==="active"))throw new Error("Keep at least one active Super Administrator.");
   // Existing open assignments must be handed over before changing branch.
   if(target.branchId!==branchId&&state.applications.some(a=>["draft","submitted","recommended"].includes(a.status)&&(a.originatedBy===target.id||a.reviewedBy===target.id)))throw new Error("Resolve open loan files before moving this staff member.");
@@ -692,20 +695,24 @@ function inviteAdmin(state: ControlState, actorId: string) {
 export function inviteStatus(invite: StaffInvite | StaffRecovery, now: number): InviteStatus {
   return (invite.status === "sending" || invite.status === "sent") && now >= invite.expiresAt ? "expired" : invite.status;
 }
-export function reserveStaffInvite(state: ControlState, actorId: string, input:{name:string;phone:string;roleId:string;branchId:string|null}, tokenHash:string, now:number): StaffInvite {
+export function reserveStaffInvite(state: ControlState, actorId: string, input:{name?:string;phone:string;roleId:string;branchId:string|null;sharePercentage?:unknown;shareReference?:unknown}, tokenHash:string, now:number): StaffInvite {
   inviteAdmin(state, actorId);
   const phone = normalizePhone(input.phone);
-  const name = cleanName(input.name);
+  const name = input.name?.trim()?cleanName(input.name):"Invited account";
   if (state.staff.some(s => s.phone === phone)) throw new Error("This number already belongs to a staff account.");
   const role = state.roles.find(r => r.id === input.roleId);
   if (!role) throw new Error("Choose a role.");
-  const branchId = role.permissions.includes("scope.all") || role.id === "super" ? null : input.branchId;
-  if (branchId === null && !role.permissions.includes("scope.all") && role.id !== "super") throw new Error("Choose an active branch.");
+  const branchId = role.permissions.includes("scope.all") || role.id === "super" || role.id==="shareholder" ? null : input.branchId;
+  if (branchId === null && !role.permissions.includes("scope.all") && role.id !== "super" && role.id!=="shareholder") throw new Error("Choose an active branch.");
   if (branchId && !state.branches.some(b => b.id === branchId && b.active)) throw new Error("Choose an active branch.");
   if (state.invites.some(i => i.phone === phone && ["sending","sent"].includes(inviteStatus(i,now)))) throw new Error("This number already has an unexpired invitation. Revoke it first.");
   if (state.invites.filter(i=>i.phone===phone && now-i.issuedAt<86_400_000).length>=5 || state.invites.filter(i=>now-i.issuedAt<86_400_000).length>=30) throw new Error("Invitation limit reached. Try again later.");
   if (!/^[a-f0-9]{64}$/.test(tokenHash)) throw new Error("Invalid invitation.");
-  const invite: StaffInvite = { id:crypto.randomUUID(), name, phone, roleId:role.id, branchId, issuedBy:actorId, issuedAt:now, expiresAt:now+INVITE_LIFETIME_MS, tokenHash, status:"sending" };
+  const shareBps=input.sharePercentage===undefined||input.sharePercentage===""?0:percentageBps(input.sharePercentage);
+  if(role.id==="shareholder"&&!shareBps)throw Error("Enter the shareholder ownership percentage.");
+  const shareReference=String(input.shareReference||"").trim();if(shareBps&&(shareReference.length<3||shareReference.length>140))throw Error("Enter the supporting ownership register reference.");
+  assertShareAllocation(state,shareBps,now);
+  const invite: StaffInvite = { shareBps,shareReference:shareBps?shareReference:undefined,id:crypto.randomUUID(), name, phone, roleId:role.id, branchId, issuedBy:actorId, issuedAt:now, expiresAt:now+INVITE_LIFETIME_MS, tokenHash, status:"sending" };
   state.invites.push(invite);
   audit(state, actorId, "staff.invite", role.name);
   return invite;
@@ -722,17 +729,21 @@ export function revokeStaffInvite(state: ControlState,actorId:string,id:string):
   inviteAdmin(state,actorId);
   const invite=state.invites.find(i=>i.id===id);
   if(!invite||!["sent","sending"].includes(invite.status))throw new Error("Invitation is not active.");
-  invite.status="revoked";invite.tokenHash="";
+  invite.status="revoked";invite.tokenHash="";delete invite.otp;
   audit(state,actorId,"staff.invite_revoked",invite.roleId);
 }
-export function acceptStaffInvite(state:ControlState,tokenHash:string,phone:string,password:string,passwordHash:string,now:number): Staff {
+export function acceptStaffInvite(state:ControlState,tokenHash:string,phone:string,password:string,passwordHash:string,now:number,profile?:{name:string;dateOfBirth:string;email?:string}): Staff {
   if(!/^[a-f0-9]{64}$/.test(tokenHash))throw new Error("Invitation is invalid or expired.");
   const invite=state.invites.find(i=>i.tokenHash===tokenHash && i.status==="sent" && i.expiresAt>now);
   if(!invite||normalizePhone(phone)!==invite.phone)throw new Error("Invitation is invalid or expired.");
   inviteAdmin(state,invite.issuedBy);
-  const staff=createStaff(state,invite.issuedBy,{name:invite.name,phone:invite.phone,roleId:invite.roleId,branchId:invite.branchId,password},passwordHash);
+  if(!profile||!invite.otp||invite.otp.status!=="verified"||invite.otp.expiresAt<=now)throw Error("Verify your mobile number before activation.");
+  assertShareAllocation(state,invite.shareBps||0,now,"",invite.id);
+  const staff=createStaff(state,invite.issuedBy,{name:profile.name,phone:invite.phone,roleId:invite.roleId,branchId:invite.branchId,password},passwordHash);
+  staff.dateOfBirth=profile.dateOfBirth;staff.email=profile.email;staff.phoneVerifiedAt=new Date(now).toISOString();staff.mustChangePassword=false;
+  if(invite.shareBps)recordSharePosition(state,state.staff.find(x=>x.id===invite.issuedBy)!,staff.id,invite.shareBps,0,invite.shareReference||"Invitation register",now,invite.id);
   staff.mustChangePassword=false;
-  invite.status="accepted";invite.tokenHash="";
+  invite.status="accepted";invite.tokenHash="";delete invite.otp;
   audit(state,staff.id,"staff.invite_accepted",invite.roleId);
   return staff;
 }
@@ -776,8 +787,8 @@ export function publicState(state: ControlState, viewer: Staff) {
     customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&state.customerPortal?.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedBy&&k.verifiedAt)?"verified":undefined,identityReviewedBy:applicationRead?state.customerPortal?.kyc.find(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric")?.verifiedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
     applications: applicationRead ? state.applications.filter(a => branch(a.branchId) && (!permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || a.originatedBy===viewer.id)).map(a=>({...a,servicingStatus:state.servicing?.accounts.some(ac=>ac.applicationId===a.id)?(totalDue(state.servicing.accounts.find(ac=>ac.applicationId===a.id)!)===0?"settled":"released"):undefined,guarantorEvidence:a.guarantorEvidence?.map(g=>({...g,phone:maskPhone(g.phone)}))})) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
-    staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword })) : [],
-    invites: viewer.roleId==="super" ? state.invites.map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now())})).reverse() : [],
+    staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword, ...(viewer.roleId==="super"?{dateOfBirth:s.dateOfBirth,email:s.email,phoneVerifiedAt:s.phoneVerifiedAt,shareholder:!!state.shares?.positions.some(p=>p.staffId===s.id&&p.bps>0)}:{}) })) : [],
+    invites: viewer.roleId==="super" ? state.invites.map(i=>({id:i.id,name:i.name,phone:maskPhone(i.phone),roleId:i.roleId,branchId:i.branchId,issuedAt:i.issuedAt,expiresAt:i.expiresAt,status:inviteStatus(i,Date.now()),shareBps:i.shareBps||0})).reverse() : [],
     postingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true" && process.env.FINANCIAL_POSTING_ENABLED === "true",
     loanRecordingEnabled: process.env.REAL_CUSTOMER_DATA_ENABLED === "true" && (process.env.FINANCIAL_POSTING_ENABLED==="true"||process.env.BLUE_SPARK_LOAN_RECORDING_ENABLED==="true"),
     smsEnabled: false,

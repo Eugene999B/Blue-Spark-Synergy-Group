@@ -24,7 +24,7 @@ export function seedSyntheticData(s:ControlState,now=new Date()){
  s.branches.push(...branches);
  const roles=["credit","manager","cashier","accountant","collections","support"];
  for(const b of branches)for(const roleId of roles)s.staff.push({id:id(b.code+"-"+roleId),name:"TEST · "+b.name.slice(7)+" "+roleId,phone:"TEST-NO-DIAL-"+b.code+"-"+roleId,roleId,branchId:b.id,status:"active",passwordHash:"fixture-disabled",failedAttempts:0,lockedUntil:null,mustChangePassword:false,createdBy:null});
- for(const roleId of ["head","auditor"])s.staff.push({id:id(roleId),name:"TEST · "+roleId,phone:"TEST-NO-DIAL-"+roleId,roleId,branchId:null,status:"active",passwordHash:"fixture-disabled",failedAttempts:0,lockedUntil:null,mustChangePassword:false,createdBy:null});
+ for(const roleId of ["head","auditor","shareholder"])s.staff.push({id:id(roleId),name:"TEST · "+roleId,phone:"TEST-NO-DIAL-"+roleId,roleId,branchId:null,status:"active",passwordHash:"fixture-disabled",failedAttempts:0,lockedUntil:null,mustChangePassword:false,createdBy:null});
  const products:Product[]=["Working capital","Enterprise equipment","Stock replenishment"].map((name,i)=>({...blankProduct("TEST-"+(i+1)),id:id("product"+i),version:1,name:"TEST · "+name,status:"approved",pricingVerified:false,method:"FLAT",frequency:i===1?"MONTHLY":"WEEKLY",annualRatePercent:["24","18","30"][i],minTermMonths:2,maxTermMonths:12,minPrincipalPesewas:100000,maxPrincipalPesewas:3000000,processingFeeBps:200,collateralBps:500,lateAnnualRatePercent:"0",maxInstallmentToIncomeBps:4000,minGuarantors:1,branchApprovalLimitPesewas:700000,allowPartial:true,proposedBy:id(branches[0].code+"-credit"),approvedBy:id("head")}));
  s.products.push(...products);
  const ledger=[

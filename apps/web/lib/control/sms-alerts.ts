@@ -1,16 +1,22 @@
+import {hasShareholding} from "./shares.ts";
 import {validStaffAssignment,type AuditEvent,type ControlState,type Staff,type Permission} from "./engine.ts";
 import {accountBound} from "./customer-portal.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {eligibleRecipients,inQuietHours,maskedPhone,smsCentre,type SmsOutcome} from "./sms-centre.ts";
 import {accountMetrics,activePayment} from "./loan-metrics.ts";
 
-type RuleDefinition={id:string;group:string;title:string;description:string;message:string;permissions:Permission[];daily?:boolean;customer?:boolean};
+type RuleDefinition={id:string;group:string;title:string;description:string;message:string;permissions:Permission[];daily?:boolean;customer?:boolean;shareholder?:boolean};
 const credit:Permission[]=["lending.branch_review","lending.head_office","lending.originate","reports.branch","reports.all"];
 const finance:Permission[]=["finance.read","finance.review","finance.reconcile","lending.collect","lending.disburse","reports.branch","reports.all"];
 const risk:Permission[]=["finance.read","reports.branch","reports.all","lending.collect","lending.branch_review"];
 const security:Permission[]=["staff.write","roles.write","security.write","audit.read"];
 const support:Permission[]=["customers.support","customers.write"];
 export const ALERT_RULES:RuleDefinition[]=[
+ {id:"shareholderPosition",group:"Shareholder relations",title:"Ownership record update",description:"Only the affected active shareholder, after an ownership record is updated.",message:"Blue Spark | Your ownership record was updated. Sign in to the shareholder workspace.",permissions:[],shareholder:true},
+ {id:"shareholderDistribution",group:"Shareholder relations",title:"Distribution confirmed",description:"Notify shareholders with a confirmed distribution allocation.",message:"Blue Spark | A distribution has been confirmed. Sign in to view your shareholder record.",permissions:[],shareholder:true},
+ {id:"shareholderPayment",group:"Shareholder relations",title:"Distribution payment recorded",description:"Notify only the holder whose external payment was recorded.",message:"Blue Spark | An external distribution payment was recorded. Sign in to view your history.",permissions:[],shareholder:true},
+ {id:"shareholderMonthly",group:"Shareholder relations",title:"Monthly company performance reminder",description:"One reminder on the first day of each month, only current selected shareholders.",message:"Blue Spark | Review the latest recorded company performance in your shareholder workspace.",permissions:[],daily:true,shareholder:true},
+
  {id:"closing",group:"Daily operations",title:"Daily closing summary",description:"One branch-scoped summary of recorded releases, receipts and outstanding reviews.",message:"Blue Spark | Closing: {summary}. Sign in to review.",permissions:finance,daily:true},
  {id:"approvals",group:"Daily operations",title:"Pending review reminder",description:"Daily reminder only when loan decisions or financial confirmations are outstanding.",message:"Blue Spark | Pending reviews: {summary}. Please review your workspace.",permissions:[...credit,...finance],daily:true},
  {id:"arrears",group:"Risk & collections",title:"Overdue portfolio",description:"Daily alert when accounts have unpaid instalments past their due dates.",message:"Blue Spark | Risk: {summary}. Review collections in your workspace.",permissions:risk,daily:true},
@@ -45,12 +51,12 @@ const defaultTime=(id:string)=>id==="closing"?"17:30":"09:00";
 const defaults=(id:string):AlertRule=>({id,enabled:false,roles:[],staffIds:[],customer:false,time:defaultTime(id),revision:"",enabledAt:0});
 const definition=(id:string)=>ALERT_RULES.find(d=>d.id===id);
 function authorize(staff:Staff){if(staff.roleId!=="super"||staff.branchId!==null||staff.status!=="active"||staff.mustChangePassword)throw new Error("Super Administrator access required.");}
-function permissible(s:ControlState,staff:Staff,d:RuleDefinition){return !synthetic(staff.id)&&validStaffAssignment(s,staff)&&!staff.mustChangePassword&&d.permissions.some(p=>s.roles.find(r=>r.id===staff.roleId)?.permissions.includes(p));}
+function permissible(s:ControlState,staff:Staff,d:RuleDefinition){return !synthetic(staff.id)&&validStaffAssignment(s,staff)&&!staff.mustChangePassword&&(d.shareholder?hasShareholding(s,staff.id):d.permissions.some(p=>s.roles.find(r=>r.id===staff.roleId)?.permissions.includes(p)));}
 const allScope=(s:ControlState,staff:Staff)=>staff.branchId===null&&!!s.roles.find(r=>r.id===staff.roleId)?.permissions.includes("scope.all");
 export function saveAlertRule(s:ControlState,staff:Staff,input:Record<string,unknown>,now:number){
  authorize(staff);const d=definition(String(input.id));if(!d)throw new Error("Unknown alert.");
  const roles=Array.isArray(input.roles)?[...new Set(input.roles.map(String))]:[],staffIds=Array.isArray(input.staffIds)?[...new Set(input.staffIds.map(String))]:[];
- if(roles.some(id=>!s.roles.some(r=>r.id===id&&!synthetic(r.id)&&d.permissions.some(p=>r.permissions.includes(p))))||staffIds.some(id=>!s.staff.some(st=>st.id===id&&permissible(s,st,d))))throw new Error("Choose eligible staff roles and active recipients.");
+ if(roles.some(id=>!s.roles.some(r=>r.id===id&&!synthetic(r.id)&&(d.shareholder?s.staff.some(st=>st.roleId===r.id&&permissible(s,st,d)):d.permissions.some(p=>r.permissions.includes(p)))))||staffIds.some(id=>!s.staff.some(st=>st.id===id&&permissible(s,st,d))))throw new Error("Choose eligible staff roles and active recipients.");
  const time=String(input.time||defaultTime(d.id));if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))throw new Error("Choose a valid Ghana time.");
  const customer=d.customer===true&&input.customer===true,enabled=input.enabled===true;
  if(d.daily&&enabled){if(!/:(00|30)$/.test(time))throw new Error("Choose a half-hour scheduled time (00 or 30 minutes).");const scheduled=Date.parse(day(now)+"T"+time+":00Z");if(inQuietHours(s,scheduled))throw new Error("Choose a time outside company quiet hours in Security settings.");}
@@ -64,9 +70,9 @@ export function saveAlertRule(s:ControlState,staff:Staff,input:Record<string,unk
 function recipients(s:ControlState,d:RuleDefinition,r:AlertRule,branchId:string|null,customerId?:string,daily=false){
  return eligibleRecipients(s,true).filter(rec=>{
   if(synthetic(rec.key)||synthetic(rec.branchId))return false;
-  if(rec.kind==="customer"){const c=s.customers.find(c=>c.id===customerId);return r.customer&&!!c&&accountBound(s,c)&&rec.key==="customer:"+customerId&&s.customerPortal?.enabled===true;}
+  if(rec.kind==="customer"){if(d.shareholder)return false;const c=s.customers.find(c=>c.id===customerId);return r.customer&&!!c&&accountBound(s,c)&&rec.key==="customer:"+customerId&&s.customerPortal?.enabled===true;}
   const staff=s.staff.find(st=>rec.key==="staff:"+st.id);if(!staff||!permissible(s,staff,d)||!(r.roles.includes(staff.roleId)||r.staffIds.includes(staff.id)))return false;
-  return daily||allScope(s,staff)||branchId!==null&&staff.branchId===branchId;
+  return d.shareholder?(daily||staff.id===customerId):daily||allScope(s,staff)||branchId!==null&&staff.branchId===branchId;
  });
 }
 function enqueue(s:ControlState,d:RuleDefinition,r:AlertRule,eventId:string,branchId:string|null,customerId:string|undefined,now:number,summary?:string,daily=false,customerOnly=false){
@@ -99,7 +105,10 @@ export function captureSmsAlerts(s:ControlState,events:AuditEvent[],before:Map<s
   const staff=s.staff.find(st=>st.id===a.actorId),customer=s.customers.find(c=>c.id===a.actorId);
   const branch=staff?.branchId||customer?.branchId||null;
   const id=randomUUID(),emit=(rule:string,b=branch,c?:string)=>event(s,rule,b,c,id,now);
-  if(a.action==="staff.lockout")emit("lockout");
+  if(a.action==="shares.position"){emit("shareholderPosition",null,a.detail);}
+  else if(a.action==="shares.distribution_confirm"){const dist=s.shares?.distributions.find(d=>d.id===a.detail&&d.status==="confirmed");for(const alloc of dist?.allocations||[])emit("shareholderDistribution",null,alloc.staffId);}
+  else if(a.action==="shares.distribution_payment")emit("shareholderPayment",null,a.detail);
+  else if(a.action==="staff.lockout")emit("lockout");
   else if(["staff.assignment","staff.suspend","staff.restore","staff.password","staff.admin_recovery","role.update","role.create","security.update","portal.access"].includes(a.action))emit("access",null);
   else if(a.action==="staff.invite_failed")emit("smsFailure",null);
   else if(["product.approve","product.submit","product.return","business_policy.approve"].includes(a.action))emit("product",null);
@@ -135,6 +144,7 @@ export function scheduleSmsAlerts(s:ControlState,now:number){
   const r=data.rules[d.id];if(!r?.enabled||r.time>clock||data.days[d.id]===today||now<r.enabledAt)continue;
   if(inQuietHours(s,now)||inQuietHours(s,Date.parse(today+"T"+r.time+":00Z")))continue;
   data.days[d.id]=today;
+  if(d.shareholder){if(new Date(now).getUTCDate()===1)enqueue(s,d,r,today,null,undefined,now,undefined,true);continue;}
   if(d.customer){
    if(!r.customer)continue;
    // Overdue reminders only on Monday; never send one per instalment.
@@ -161,7 +171,7 @@ export function reserveAlertBatch(s:ControlState,now:number,configured:boolean,c
  for(const j of [...data.jobs].reverse()){
   if(batch.length>=limit)break;if(j.status!=="queued")continue;
   const d=definition(j.ruleId),r=data.rules[j.ruleId],c=j.key.startsWith("customer:")?j.key.slice(9):undefined;
-  const rec=d&&r?.enabled&&r.revision===j.revision&&(!c||customerConfigured)?recipients(s,d,r,j.branchId,c,!!d.daily&&!d.customer).find(x=>x.key===j.key&&hash(x.phone)===j.phoneHash):undefined;
+  const rec=d&&r?.enabled&&r.revision===j.revision&&(!c||customerConfigured)?recipients(s,d,r,j.branchId,d.shareholder?j.key.slice(6):c,!!d.daily&&!d.customer).find(x=>x.key===j.key&&hash(x.phone)===j.phoneHash):undefined;
   if(!rec){j.status="skipped";j.updatedAt=now;j.reason="Recipient, policy, phone or consent changed.";continue;}
    if(c&&(j.ruleId==="due"||j.ruleId==="overdue")){const due=(s.servicing?.accounts||[]).filter(a=>a.customerId===c&&!synthetic(a.id)&&!synthetic(a.branchId)).some(a=>{const m=accountMetrics(a,day(now));return j.ruleId==="due"?m.dueToday>0:m.daysPastDue>0;});if(!due){j.status="skipped";j.updatedAt=now;j.reason="The customer no longer has a matching unpaid instalment.";continue;}}
   j.status="sending";j.updatedAt=now;data.dispatches.push(now);manual.dispatches.push(now);batch.push({id:j.id,phone:rec.phone,message:j.message});
@@ -173,5 +183,5 @@ export function finishAlertBatch(s:ControlState,outcomes:{id:string;outcome:SmsO
 }
 export function alertView(s:ControlState,staff:Staff,now:number){
  authorize(staff);const data=s.smsAlerts,eligibleStaff=new Set(eligibleRecipients(s,false).map(rec=>rec.key));
- return {rules:ALERT_RULES.map(d=>({...d,config:data?.rules[d.id]||defaults(d.id),scheduleConflict:!!d.daily&&!!data?.rules[d.id]?.enabled&&inQuietHours(s,Date.parse(day(now)+"T"+data.rules[d.id].time+":00Z")),roles:s.roles.filter(r=>!synthetic(r.id)&&d.permissions.some(p=>r.permissions.includes(p))).map(r=>({id:r.id,name:r.name})),staff:s.staff.filter(st=>permissible(s,st,d)&&eligibleStaff.has("staff:"+st.id)).map(st=>({id:st.id,name:st.name,role:s.roles.find(r=>r.id===st.roleId)?.name||"",branch:s.branches.find(b=>b.id===st.branchId)?.name||"Head Office",phone:maskedPhone(st.phone)}))})),history:(data?.jobs||[]).slice(0,300).map(({phoneHash,key,revision,...j})=>j),counts:{queued:(data?.jobs||[]).filter(j=>j.status==="queued"||j.status==="sending").length,accepted:(data?.jobs||[]).filter(j=>j.status==="accepted").length,attention:(data?.jobs||[]).filter(j=>j.status==="rejected"||j.status==="unknown").length,today:(data?.dispatches||[]).filter(t=>day(t)===day(now)).length},lastRunAt:data?.lastRunAt||null,quiet:inQuietHours(s,now),quietHours:{start:s.security.quietHourStart,end:s.security.quietHourEnd}};
+ return {rules:ALERT_RULES.map(d=>({...d,config:data?.rules[d.id]||defaults(d.id),scheduleConflict:!!d.daily&&!!data?.rules[d.id]?.enabled&&inQuietHours(s,Date.parse(day(now)+"T"+data.rules[d.id].time+":00Z")),roles:s.roles.filter(r=>!synthetic(r.id)&&(d.shareholder?s.staff.some(st=>st.roleId===r.id&&permissible(s,st,d)):d.permissions.some(p=>r.permissions.includes(p)))).map(r=>({id:r.id,name:r.name})),staff:s.staff.filter(st=>permissible(s,st,d)&&eligibleStaff.has("staff:"+st.id)).map(st=>({id:st.id,name:st.name,role:s.roles.find(r=>r.id===st.roleId)?.name||"",branch:s.branches.find(b=>b.id===st.branchId)?.name||"Head Office",phone:maskedPhone(st.phone)}))})),history:(data?.jobs||[]).slice(0,300).map(({phoneHash,key,revision,...j})=>j),counts:{queued:(data?.jobs||[]).filter(j=>j.status==="queued"||j.status==="sending").length,accepted:(data?.jobs||[]).filter(j=>j.status==="accepted").length,attention:(data?.jobs||[]).filter(j=>j.status==="rejected"||j.status==="unknown").length,today:(data?.dispatches||[]).filter(t=>day(t)===day(now)).length},lastRunAt:data?.lastRunAt||null,quiet:inQuietHours(s,now),quietHours:{start:s.security.quietHourStart,end:s.security.quietHourEnd}};
 }

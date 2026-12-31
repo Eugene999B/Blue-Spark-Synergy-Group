@@ -1,3 +1,4 @@
+import {reserveInviteOtp,finishInviteOtp,verifyInviteOtp,inviteProfile} from "../lib/control/staff-invitation.ts";
 import assert from "node:assert/strict";
 import {portal} from "../lib/control/customer-portal.ts";
 import {
@@ -129,7 +130,13 @@ assert.throws(()=>acceptStaffInvite(state,hashA,input.phone,password,"password-h
 finishStaffInvite(state,invite.id,true,now+1);
 assert.throws(()=>acceptStaffInvite(state,hashA,"0554000022",password,"password-hash",now+2),/invalid or expired/);
 assert.throws(()=>reserveStaffInvite(state,admin.id,input,hashB,now+3),/unexpired/);
-const newAdmin=acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now+4);
+const inviteDetails=inviteProfile({name:"Invited Administrator",dateOfBirth:"1990-02-04",email:"test@example.com"},now),otpKey=Buffer.alloc(32,9);
+assert.throws(()=>acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now+3,inviteDetails),/Verify your mobile/);
+const otpChallenge=reserveInviteOtp(state,hashA,input.phone,inviteDetails,password,"123456",otpKey,now+3);
+assert.equal(finishInviteOtp(state,invite.id,otpChallenge.id,true,now+4),true);
+assert.equal(verifyInviteOtp(state,hashA,input.phone,inviteDetails,password,otpChallenge.id,"123456",otpKey,now+5),true);
+const newAdmin=acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now+6,inviteDetails);
+assert.equal(newAdmin.dateOfBirth,"1990-02-04");assert.equal(newAdmin.email,"test@example.com");
 assert.equal(newAdmin.roleId,"super");assert.equal(newAdmin.mustChangePassword,false);
 assert.equal(invite.tokenHash,"");assert.equal(invite.status,"accepted");
 assert.throws(()=>acceptStaffInvite(state,hashA,input.phone,password,"password-hash",now+5),/invalid or expired/);

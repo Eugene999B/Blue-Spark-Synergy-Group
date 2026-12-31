@@ -129,10 +129,10 @@ function normalize(parsed: ControlState): ControlState {
     customers: parsed.customers || [],
     applications: parsed.applications || [],
     audit: parsed.audit || [],
-    invites: (parsed.invites || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
+    invites: (parsed.invites || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:"",otp:undefined}:i),
     recoveries: (parsed.recoveries || []).map(i=>i.expiresAt<=Date.now()&&(i.status==="sending"||i.status==="sent")?{...i,status:"expired" as const,tokenHash:""}:i),
     products:(parsed.products||[]).map(p=>({...p,rateBasis:p.rateBasis||"ANNUAL",pricingVerified:p.pricingVerified===true&&!(p.method==="REDUCING"&&p.rateBasis==="FOR_THE_TERM")})),
-    roles: parsed.roles?.length ? parsed.roles.map(r=>r.system?base.roles.find(x=>x.id===r.id)||r:{...r,permissions:r.permissions.includes("lending.originate")?r.permissions.filter(p=>p!=="lending.branch_review"&&p!=="lending.head_office"):r.permissions}) : base.roles
+    roles: parsed.roles?.length ? [...parsed.roles, ...base.roles.filter(r=>!parsed.roles.some(p=>p.id===r.id))].map(r=>r.system?base.roles.find(x=>x.id===r.id)||r:{...r,permissions:r.permissions.includes("lending.originate")?r.permissions.filter(p=>p!=="lending.branch_review"&&p!=="lending.head_office"):r.permissions}) : base.roles
   };
 }
 

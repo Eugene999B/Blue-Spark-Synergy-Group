@@ -1,3 +1,5 @@
+import {shareholderView,hasShareholding,percentageBps,recordSharePosition,prepareDistribution,reviewDistribution,recordDistributionPayment} from "../../../../lib/control/shares";
+import {inviteProfile,invitationCode,reserveInviteOtp,finishInviteOtp,verifyInviteOtp} from "../../../../lib/control/staff-invitation";
 import {launchReadiness} from "../../../../lib/control/launch-readiness";
 import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
 import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
@@ -15,7 +17,7 @@ import { NextResponse } from "next/server";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { reserveStaffInvite, finishStaffInvite, revokeStaffInvite, acceptStaffInvite, reserveStaffRecovery, finishStaffRecovery, acceptStaffRecovery } from "../../../../lib/control/engine";
 import {smsCentreView,createSmsCampaign,reserveSmsBatch,finishSmsBatch,actionSmsCampaign,saveSmsTemplate,deleteSmsTemplate} from "../../../../lib/control/sms-centre";
-import { staffSmsConfigured, customerSmsConfigured, sendStaffLink,sendServiceNotice } from "../../../../lib/control/staff-sms";
+import { staffSmsConfigured, customerSmsConfigured, sendStaffLink,sendStaffInvitationOtp,sendServiceNotice } from "../../../../lib/control/staff-sms";
 import { validStaffAssignment, assertCanSignIn, addFirstAdministrator, changePassword, createBranch, createRole, createStaff, decideProduct, normalizePhone, permissionsOf, publicState, recordFailure, recordSuccess, saveOrganization, saveProduct, saveSecurity, setBranchActive, setStaffStatus, submitProduct, updateRole, type ControlState, type Permission, type Product, type SecurityPolicy, type Staff } from "../../../../lib/control/engine";
 import { createCustomer, cancelApplication, proposeBusinessPolicy, decideBusinessPolicy, assertProductPolicy, setupAllowedForEnvironment, adminRecoveryEnvironment, emergencyAdminAvailable, recoverAdministrator, decideApplication, reviewApplication, saveApplication, submitApplication, setCustomerActive, recordIdentityReview, priceProduct, existingCommitment, applicationProduct, canOriginate, servicingPolicyReady, type ApplicationInput, type BusinessLimits } from "../../../../lib/control/engine";
 import { canonicalContract, validateProductSchedules } from "../../../../lib/control/pricing-client";
@@ -77,6 +79,7 @@ function setupAuthorized(body: Record<string, unknown>): boolean {
 }
 async function actor(state: ControlState, allowPasswordChange = false): Promise<Staff> {
   const staff = await sessionStaff(state);
+  if(staff?.roleId==="shareholder"&&!allowPasswordChange)throw Error("Shareholder access is read-only.");
   if (!staff) throw new Error("Sign in required.");
   if (staff.mustChangePassword && !allowPasswordChange) throw new Error("Change the temporary password first.");
   return staff;
@@ -84,10 +87,12 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="launch-readiness"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
+  if (name !== "shares" && name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="launch-readiness"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
+      if(staff?.roleId==="shareholder"&&!["shares","state","session"].includes(name))return json({error:"Shareholder access is read-only."},403);
+      if(name==="shares"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);const url=new URL(request.url),today=new Date().toISOString().slice(0,10),from=url.searchParams.get("from")||today.slice(0,4)+"-01-01",to=url.searchParams.get("to")||today;return json(shareholderView(state,staff,from,to,Date.now()));}
       if(name==="support"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(publicSupportView(state,staff,permissionsOf(state,staff)));}
       if(name==="launch-readiness"){
        if(!staff||staff.mustChangePassword||staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
@@ -102,8 +107,9 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
       if (name === "session") return json({ staffId: staff?.id ?? null, mustChangePassword: staff?.mustChangePassword ?? false });
       const ready = state.staff.length > 0;
       if (!staff) {const recovery=adminRecoveryEnvironment(process.env,Date.now());const available=!!recovery&&emergencyAdminAvailable(state,recovery.phone,createHash("sha256").update(recovery.token).digest("hex"));return json({ready,setupAvailable:!ready&&setupConfigured(),adminRecoveryAvailable:available,viewer:null});}
-      const viewer = { testDataPresent:!!state.syntheticTestData, id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword };
+      const viewer = { testDataPresent:!!state.syntheticTestData, id: staff.id, name: staff.name, roleId: staff.roleId, permissions: permissionsOf(state, staff), mustChangePassword: staff.mustChangePassword, shareholder:!!state.shares?.positions.some(p=>p.staffId===staff.id)||staff.roleId==="shareholder", profile:{dateOfBirth:staff.dateOfBirth,email:staff.email,phoneVerifiedAt:staff.phoneVerifiedAt} };
       if (staff.mustChangePassword) return json({ ready, viewer });
+      if(staff.roleId==="shareholder")return json({ready,viewer,roles:state.roles.filter(r=>r.id==="shareholder"),organization:{legalName:state.organization.legalName},security:{passwordMinLength:state.security.passwordMinLength},branches:[],products:[],businessPolicies:[],staff:[],invites:[],customers:[],applications:[],audit:[],postingEnabled:false,smsEnabled:false});
       const p=permissionsOf(state,staff), services=staffPortalView(state,staff,p);
       return json({ ready, viewer, ...publicState(state, staff), portalSummary:{enabled:services.enabled,requests:services.requests.filter(r=>["new","reviewing","needs_info"].includes(r.status)).length,verification:services.kyc.filter(k=>k.status!=="verified").length,unread:services.messages.filter(m=>!m.readByStaff).length,publicEnquiries:canSupport(p)?publicSupportView(state,staff,p).tickets.filter(t=>t.status!=="resolved").length:0}, report:reportFor(state,staff,p), journalDrafts:journalView(state,staff,p), ledgerAccounts:p.includes("finance.read")?(state.ledgerAccounts||[]):[], smsConfigured:staff.roleId==="super"&&staffSmsConfigured(), smsSenderApproved:staff.roleId==="super"&&state.smsPolicy?.senderApproved===true, smsEnabled:staffSmsConfigured()&&state.smsPolicy?.senderApproved===true, smsLog:staff.roleId==="super"&&new URL(request.url).searchParams.get("smsHistory")==="1"?smsRows(state):[] });
     });
@@ -170,7 +176,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
         if(!state.smsPolicy?.senderApproved)throw new Error("Confirm sender approval in the SMS centre first.");
         limit("invite:"+staff.id);
         if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Current password is incorrect.");
-        return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null},tokenHash,Date.now());
+        return reserveStaffInvite(state,staff.id,{name:String(body.name||""),phone:String(body.phone||""),roleId:String(body.roleId||""),branchId:body.branchId?String(body.branchId):null,sharePercentage:body.sharePercentage,shareReference:body.shareReference},tokenHash,Date.now());
       });
       const sent=await sendStaffLink(invite.phone,token,"invite");
       const activated=await locked(state=>finishStaffInvite(state,invite.id,sent,Date.now()));
@@ -179,6 +185,16 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     if(name==="staff/invite/revoke"){
       return await locked(async state=>{const staff=await actor(state);revokeStaffInvite(state,staff.id,String(body.id||""));return json({ok:true});});
+    }
+    if(name==="staff/invite/otp"){
+      if(!staffSmsConfigured())return json({error:"Staff SMS verification is unavailable."},503);
+      limit("invite-otp:"+clientSource(request));const token=String(body.token||""),phone=String(body.phone||""),password=String(body.password||"");
+      if(!/^[a-f0-9]{64}$/.test(token)||password!==String(body.confirmPassword||"")||password.length<12||password.length>200)return json({error:"Check your invitation and matching passwords."},400);
+      const hash=createHash("sha256").update(token).digest("hex"),now=Date.now(),profile=inviteProfile(body,now),code=invitationCode(),key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");
+      const reservation=await locked(state=>{if(!state.smsPolicy?.senderApproved)throw Error("Sender approval is required.");return reserveInviteOtp(state,hash,phone,profile,password,code,key,now);});
+      const sent=await sendStaffInvitationOtp(reservation.phone,code);
+      const ok=await locked(state=>finishInviteOtp(state,reservation.inviteId,reservation.id,sent,Date.now()));
+      return ok?json({challengeId:reservation.id,expiresAt:reservation.expiresAt}):json({error:"Verification SMS was not accepted. Wait and try again."},502);
     }
     if(name==="staff/invite/accept"||name==="staff/recovery/accept"){
       const source=clientSource(request);
@@ -189,9 +205,11 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       const password=String(body.password||"");const phone=String(body.phone||"");
       if(password!==String(body.confirmPassword||"")||password.length<12||password.length>200)return json({error:"Enter matching passwords of at least 12 characters."},400);
       return await locked(async state=>{
-        const passwordHash=await hashPassword(password);
-        if(name==="staff/invite/accept")acceptStaffInvite(state,hash,phone,password,passwordHash,Date.now());
-        else acceptStaffRecovery(state,hash,phone,password,passwordHash,Date.now());
+        if(name==="staff/invite/accept"){
+          const now=Date.now(),profile=inviteProfile(body,now),key=Buffer.from(process.env.BLUE_SPARK_CONTROL_KEY||"","base64");
+          if(!verifyInviteOtp(state,hash,phone,profile,password,String(body.challengeId||""),String(body.code||""),key,now))return json({error:"Invalid or expired verification code. Check your SMS or request a new code."},400);
+          acceptStaffInvite(state,hash,phone,password,await hashPassword(password),now,profile);
+        }else acceptStaffRecovery(state,hash,phone,password,await hashPassword(password),Date.now());
         return json({ok:true});
       });
     }
@@ -343,6 +361,16 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
       if(name==="customers/kyc-pdf"){return pdf(await kycPdf(state,staff,perms,String(body.id||""),vault),"blue-spark-private-kyc.pdf");}
       if(name==="documents/list"){const a=loanScope(state,staff,perms,String(body.id||""));return json({documents:cases(state).issued.filter(d=>d.applicationId===a.id).map(({token,revision,customerId,applicationId,...d})=>d).reverse()});}
       if(name==="documents/download"){const d=cases(state).issued.find(d=>d.id===body.id);if(!d||!vault)throw new Error("Document unavailable.");(["dated-agreement","disclosure","receipt","statement"].includes(d.kind)?servicingScope:loanScope)(state,staff,perms,d.applicationId);const bytes=await vault.get(d.id);record(state,staff.id,"document.download",d.id);return pdf(bytes,d.id+".pdf");}
+      if(name.startsWith("shares/")){
+        if(staff.roleId!=="super"||staff.branchId!==null||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw Error("Confirm Super Administrator password.");
+        const now=Date.now();
+        if(name==="shares/position")recordSharePosition(state,staff,String(body.staffId||""),percentageBps(body.percentage),body.capitalPesewas,body.reference,now);
+        else if(name==="shares/distribution")prepareDistribution(state,staff,body,now);
+        else if(name==="shares/review")reviewDistribution(state,staff,String(body.id||""),body.approve===true,now);
+        else if(name==="shares/payment")recordDistributionPayment(state,staff,body,now);
+        else return json({error:"Not found"},404);
+        return json({ok:true});
+      }
       if(name==="sms-alerts/rule"){
        if(staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
        if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm administrator password.");
