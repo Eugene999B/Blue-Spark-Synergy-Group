@@ -3,7 +3,7 @@ export async function register(){
  if(process.env.NEXT_PHASE==="phase-production-build")return;
  const mode=process.env.BLUE_SPARK_TEST_DATA,commission=process.env.BLUE_SPARK_CUSTOMER_ONBOARDING==="enable-v1";
  const ownerImport=process.env.BLUE_SPARK_OWNER_IMPORT;
- if(!commission&&!["populate-v1","purge-v1","purge-v2"].includes(mode||"")&&!["prepare-v1","apply-v1"].includes(ownerImport||""))return;
+ if(!commission&&!["populate-v1","purge-v1","purge-v2"].includes(mode||"")&&!["prepare-v1","apply-v1","confirm-balance-v1"].includes(ownerImport||""))return;
  // Exact deployment identity: never execute in another service, build, or environment.
  if(process.env.RAILWAY_PROJECT_ID!=="d0498adb-6d56-4769-8274-a4d7b1f70b19"||process.env.RAILWAY_SERVICE_ID!=="9077a430-9da2-40fd-bfbf-4e033a5054f6"||process.env.RAILWAY_ENVIRONMENT_ID!=="4af77b7d-e3c4-4ead-851e-ffa7e5816aa6"||!process.env.BLUE_SPARK_DATABASE_URL){console.error("Blue Spark test data: wrong deployment identity; skipped.");return;}
  try{
@@ -28,6 +28,11 @@ export async function register(){
    const {prepareOwnerImport,applyOwnerImport}=await import("./lib/control/owner-legacy-migration");
    try{const result=await locked(s=>ownerImport==="prepare-v1"?prepareOwnerImport(s):applyOwnerImport(s,process.env.BLUE_SPARK_OWNER_IMPORT_PAYLOAD||""));console.info("Blue Spark owner migration:",JSON.stringify(result));}
    catch(e){console.error("Blue Spark owner migration did not complete:",e instanceof Error?e.message.slice(0,170):"unknown error");}
+  }
+  if(ownerImport==="confirm-balance-v1"){
+   const {confirmOwnerPendingBalance}=await import("./lib/control/legacy-balance");
+   try{const result=await locked(s=>confirmOwnerPendingBalance(s,JSON.parse(process.env.BLUE_SPARK_OWNER_IMPORT_PAYLOAD||"{}")));console.info("Blue Spark balance confirmation:",JSON.stringify(result));}
+   catch(e){console.error("Blue Spark balance confirmation did not complete:",e instanceof Error?e.message.slice(0,120):"unknown error");}
   }
   if(["populate-v1","purge-v1","purge-v2"].includes(mode||"")){const {seedSyntheticData,purgeSyntheticData}=await import("./lib/control/test-data");const result=await locked(s=>mode==="populate-v1"?seedSyntheticData(s):purgeSyntheticData(s));console.info("Blue Spark test data:",JSON.stringify(result));}
  }catch(e){console.error("Blue Spark test data operation did not complete:",e instanceof Error?e.message.slice(0,150):"unknown error");}

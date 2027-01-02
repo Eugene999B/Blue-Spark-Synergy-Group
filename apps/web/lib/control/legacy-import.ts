@@ -6,7 +6,7 @@ import type {ReportPacket,Column} from "./export-model.ts";
 
 export type LegacyPayment={date:string;amountPesewas:number;sourceRow?:string};
 export type LegacyLoanInput={reference:string;name:string;phone:string;alternatePhone?:string;location:string;branchId?:string;issuedOn:string;termMonths:number;frequency:"WEEKLY"|"MONTHLY";firstDueDate:string;instalments:number;lastDueDate:string;principalPesewas:number;repaymentPesewas:number;regularInstalmentPesewas:number;sourceRate:string;lienPercent:string;lienHeldPesewas:number;netReceivedPesewas:number|null;processingFeePesewas?:number|null;priorLoanCreditPesewas?:number|null;lienExempt?:boolean;payments:LegacyPayment[];guarantorName?:string;guarantorPhone?:string;reviewNotes?:string;phoneAuthorized?:boolean;pendingReview?:boolean};
-export type LegacyDraft={row:LegacyLoanInput;stagedAt:string;stagedBy:string;customerId?:string;createdPendingCustomer?:boolean};
+export type LegacyDraft={row:LegacyLoanInput;stagedAt:string;stagedBy:string;customerId?:string;createdPendingCustomer?:boolean;confirmedBalance?:import("./legacy-balance").ConfirmedLegacyBalance};
 export type LegacyAccountMeta={reference:string;importedAt:string;importedBy:string;sourceRate:string;lienPercent:string;netReceivedKnown:boolean;processingFeePesewas?:number|null;priorLoanCreditPesewas?:number|null;lienExempt?:boolean;openingPostedAt?:string;openingJournalId?:string;reviewNotes?:string;guarantorName?:string;guarantorPhone?:string;firstDueDate:string;lastDueDate:string;regularInstalmentPesewas:number};
 const today=()=>new Date().toISOString().slice(0,10);
 const requireAdmin=(a:Staff)=>{if(!isSuperAdministrator(a))throw Error("Super Administrator access required.");};
@@ -73,6 +73,8 @@ export function previewLegacyBatch(s:ControlState,actor:Staff,raw:unknown,branch
  const pending=row?.pendingReview===true,r=parseLegacyLoan(row,today(),pending),branchFor=validateBranch(s,r.branchId||branch),existing=checkDuplicate(s,r,branchFor);
  if(refs.has(r.reference)||[r.phone,r.alternatePhone].some(v=>v&&phones.has(v)))throw Error("Duplicate reference or phone within this batch.");
  refs.add(r.reference);phones.add(r.phone);if(r.alternatePhone)phones.add(r.alternatePhone);
+ const confirmed=s.legacyDrafts?.find(d=>d.row.reference===r.reference)?.confirmedBalance;
+ if(confirmed&&(r.repaymentPesewas!==confirmed.totalRepaymentPesewas||r.payments.reduce((n,p)=>n+p.amountPesewas,0)>confirmed.paidPesewas||!pending&&r.payments.reduce((n,p)=>n+p.amountPesewas,0)!==confirmed.paidPesewas))throw Error("Preserve the auditor-confirmed contract total and reconcile all confirmed payments before finalizing.");
  if(pending&&!r.reviewNotes)throw Error("Enter why the historical record needs auditor review.");
  if(pending)return {index,name:r.name,reference:r.reference,ok:true as const,pending:true as const,branchId:branchFor,existingCustomer:!!existing,principal:0,total:0,paid:0,balance:0,lien:0,principalOutstanding:0,first:r.firstDueDate,last:r.lastDueDate,instalments:r.instalments,phoneAuthorized:false,netKnown:false};
  const p=prepared(r);return {index,name:r.name,reference:r.reference,ok:true as const,pending:false as const,branchId:branchFor,existingCustomer:!!existing,principal:r.principalPesewas,total:r.repaymentPesewas,paid:p.paid,balance:r.repaymentPesewas-p.paid,lien:r.lienHeldPesewas,principalOutstanding:p.principal,first:r.firstDueDate,last:r.lastDueDate,instalments:r.instalments,phoneAuthorized:!!r.phoneAuthorized,netKnown:r.netReceivedPesewas!==null};

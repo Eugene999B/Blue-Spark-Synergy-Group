@@ -22,6 +22,7 @@ export function repaymentHistory(s:ControlState,customerId:string,asOf=currentDa
 export function requestCeiling(s:ControlState,id:string){
  const portal=s.customerPortal,policy=portal?.repeatLoanPolicy,first=portal?.firstLoanLimitPesewas,limits=s.businessPolicies.find(p=>p.status==="approved"),h=repaymentHistory(s,id);
  const returning=!!policy&&h.consistent&&h.settled>0&&h.overdue===0&&h.matured>=policy.minMaturedInstalments&&h.onTimePercent!==null&&h.onTimePercent>=policy.minOnTimePercent;
- const limit=first&&limits?Math.min(returning?Math.max(first,policy!.limitPesewas):first,limits.maxPrincipalPesewas):null;
+ const pending=s.legacyDrafts?.some(d=>d.customerId===id&&d.confirmedBalance);
+ const limit=!pending&&first&&limits?Math.min(returning?Math.max(first,policy!.limitPesewas):first,limits.maxPrincipalPesewas):null;
  return {history:h,ceilingPesewas:limit&&limits&&limit>=limits.minPrincipalPesewas?limit:null,tier:returning?"repeat":"initial",policyVersion:policy?.version??null};
 }
