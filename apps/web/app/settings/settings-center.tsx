@@ -1,4 +1,5 @@
 "use client";
+import LegacyImport from "./legacy-import";
 import SupportInbox from "./support-inbox";
 import CustomerWorkspace from "./customer-workspace";
 import AuthFrame from "../../components/auth-frame";
@@ -36,8 +37,9 @@ type State={
   branches:Branch[]; roles:Role[]; products:Product[];loanTypes?:LoanType[]; businessPolicies:BusinessPolicy[]; staff:StaffRow[]; invites:InviteRow[];
   audit:{at:string;actorId:string;action:string;detail:string}[];
 };
-type Tab="shares"|"payments"|"support"|"loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"sms-alerts"|"launch-readiness"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
+type Tab="legacy-import"|"shares"|"payments"|"support"|"loan-accounts"|"terms"|"customer-services"|"customer-access"|"account"|"journals"|"settings"|"finance"|"accounting"|"sms"|"sms-alerts"|"launch-readiness"|"exports"|"documents"|"overview"|"organization"|"business-policy"|"products"|"roles"|"staff"|"branches"|"security"|"audit";
 const tabs:{key:Tab;title:string;icon:typeof ShieldCheck;need?:Permission}[]=[
+  {key:"legacy-import",title:"Existing loans",icon:FileText,need:"staff.grant_admin"},
  {key:"shares",title:"Shares & ownership",icon:Wallet},
  {key:"support",title:"Website enquiries",icon:MailCheck},{key:"customer-services",title:"Customer services",icon:Users},{key:"customer-access",title:"Customer access",icon:LockKeyhole},
   {key:"account",title:"My account",icon:LockKeyhole},
@@ -84,7 +86,7 @@ export default function SettingsCenter({initialLoan="",initialTab}:{initialTab:s
   const finance=can("finance.read")||can("reports.all")||can("reports.branch");
   const loan=can("lending.originate")||can("lending.branch_review")||can("lending.head_office");
   const customerServices=can("customers.write")||can("customers.support")||loan;
-  const allowed=tab==="shares"?state.viewer.roleId==="super"||state.viewer.shareholder===true:tab==="support"?can("customers.support")||can("customers.write"):tab==="payments"?can("lending.collect")||can("finance.read")||can("finance.review"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):(tab==="sms"||tab==="sms-alerts"||tab==="launch-readiness")?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?reportKinds.some(k=>canBuildReport(k,state.viewer!.permissions,state.viewer!.roleId)):visible.some(t=>t.key===tab);
+  const allowed=tab==="legacy-import"?state.viewer.roleId==="super":tab==="shares"?state.viewer.roleId==="super"||state.viewer.shareholder===true:tab==="support"?can("customers.support")||can("customers.write"):tab==="payments"?can("lending.collect")||can("finance.read")||can("finance.review"):tab==="loan-accounts"?loan||finance||can("lending.disburse")||can("lending.collect"):tab==="terms"?state.viewer.roleId==="super":tab==="customer-services"?customerServices:tab==="customer-access"?state.viewer.roleId==="super":tab==="finance"?finance:(tab==="accounting"||tab==="journals")?can("finance.read"):(tab==="sms"||tab==="sms-alerts"||tab==="launch-readiness")?state.viewer.roleId==="super":tab==="documents"?loan:tab==="exports"?reportKinds.some(k=>canBuildReport(k,state.viewer!.permissions,state.viewer!.roleId)):visible.some(t=>t.key===tab);
   const navigate=(next:Tab)=>{window.location.href="/settings?tab="+next;};
   return <WorkspaceShell viewer={state.viewer} roleName={state.roles.find(r=>r.id===state.viewer?.roleId)?.name} title={title} active={tab} onLogout={async()=>{try{await call("logout",{});await reload();}catch(e){setError(e instanceof Error?e.message:"Sign out failed");}}}>
     {["organization","branches","business-policy","products","security","terms","sms-alerts","launch-readiness"].includes(tab)&&<a className="bs-back-link" href="/settings?tab=settings">← All settings</a>}
@@ -92,6 +94,7 @@ export default function SettingsCenter({initialLoan="",initialTab}:{initialTab:s
     {error&&<p className="calc-error" role="alert">{error}</p>}
     {notice&&<div className="st-feedback" role="status"><Check size={16}/>{notice}</div>}
     <section className={tab==="overview"?"bs-overview":"st-work bs-work-card"}>
+        {tab==="legacy-import"&&allowed&&<LegacyImport/>}
         {tab==="shares"&&allowed&&<Shareholders/>}
         {tab==="overview"&&<Overview state={state} navigate={navigate}/>}
         {(tab==="loan-accounts"||tab==="payments")&&allowed&&<LoanAccounts key={tab} viewer={state.viewer} mode={tab==="payments"?"payments":"accounts"} initialLoan={initialLoan}/>}

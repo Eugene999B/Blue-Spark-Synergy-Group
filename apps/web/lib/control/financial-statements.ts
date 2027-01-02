@@ -6,7 +6,7 @@ export function financialReport(s:ControlState,actor:Staff,p:readonly string[],f
  if(actor.status!=="active"||!p.includes("finance.read")||actor.branchId===null&&!p.includes("scope.all"))throw new Error("Finance access required.");
  reportDate(from);reportDate(to);if(from>to||to>new Date().toISOString().slice(0,10))throw new Error("Choose a reporting period ending no later than today.");
  const scope=(branchId:string)=>actor.branchId===null?p.includes("scope.all"):actor.branchId===branchId;
- const entries:{id:string;date:string;branchId:string;lines:JournalLine[]}[]=[...(s.servicing?.transactions||[]).filter(t=>t.status==="posted"&&scope(t.branchId)&&t.date<=to).map(t=>({id:t.id,date:t.date,branchId:t.branchId,lines:t.lines||[]})),...(s.journalDrafts||[]).filter(j=>j.status==="posted"&&scope(j.branchId)&&j.date<=to).map(j=>({id:j.id,date:j.date,branchId:j.branchId,lines:j.lines}))];
+ const entries:{id:string;date:string;branchId:string;lines:JournalLine[]}[]=[...(s.servicing?.transactions||[]).filter(t=>t.status==="posted"&&t.source!=="legacy_import"&&scope(t.branchId)&&t.date<=to).map(t=>({id:t.id,date:t.date,branchId:t.branchId,lines:t.lines||[]})),...(s.journalDrafts||[]).filter(j=>j.status==="posted"&&scope(j.branchId)&&j.date<=to).map(j=>({id:j.id,date:j.date,branchId:j.branchId,lines:j.lines}))];
  const accounts=s.ledgerAccounts||[],balances=new Map<string,{opening:bigint;debit:bigint;credit:bigint}>();
  const zero=BigInt(0);
  for(const t of entries){

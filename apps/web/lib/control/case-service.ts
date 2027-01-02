@@ -17,7 +17,7 @@ export async function saveProfile(s:ControlState,staff:Staff,p:Permission[],id:s
 export async function profileFor(s:ControlState,staff:Staff,p:Permission[],id:string,vault?:EvidenceVault){
  const customer=evidenceScope(s,staff,p,id);const meta=cases(s).profiles.find(x=>x.customerId===id);
  const profile=meta?JSON.parse((await requireVault(vault).get(meta.vaultId)).toString()) as Profile:null;
- return {profile,version:meta?.version||0,...completeness(s,id),portalPhoneConfirmed:!!(customer.portalPhoneConfirmedAt||customer.portalBindingVerifiedAt),phoneFull:p.includes("customers.write")?customer.phone:undefined};
+ return {profile,version:meta?.version||0,...completeness(s,id),portalPhoneConfirmed:!!(customer.portalPhoneConfirmedAt||customer.portalBindingVerifiedAt||customer.portalMigrationAuthorizedAt),location:customer.location,alternatePhone:p.includes("customers.write")?customer.alternatePhone:undefined,phoneFull:p.includes("customers.write")?customer.phone:undefined};
 }
 export async function attachEvidence(s:ControlState,staff:Staff,p:Permission[],id:string,body:Record<string,unknown>,vault?:EvidenceVault){
  const c=evidenceScope(s,staff,p,id,true);const file=parseEvidence(body.kind,body.mime,body.data);const data=cases(s);
@@ -56,6 +56,7 @@ export async function loadProfile(s:ControlState,id:string,vault?:EvidenceVault)
 export async function portraitFor(s:ControlState,id:string,vault?:EvidenceVault){const f=cases(s).evidence.filter(f=>f.customerId===id&&f.kind==="portrait"&&!f.archivedAt).at(-1);return f?{mime:f.mime,bytes:await requireVault(vault).get(f.id)}:null;}
 export async function issueDocument(s:ControlState,staff:Staff,p:Permission[],id:string,kind:string,vault?:EvidenceVault){
  const a=(["dated-agreement","disclosure"].includes(kind)?servicingScope:loanScope)(s,staff,p,id),storage=requireVault(vault),data=cases(s);
+ if(a.legacyImported)throw Error("For historical loans use the current account statement and repayment schedule, not a new agreement.");
  if(!["acknowledgement","schedule","disclosure","agreement","dated-agreement"].includes(kind))throw new Error("Document unavailable.");
  const terms=a.termsVersion?data.terms.find(t=>t.version===a.termsVersion):currentTerms(s);
  if(["disclosure","agreement","dated-agreement"].includes(kind)&&(!a.price?.schedule.length||!terms||!completeness(s,a.customerId).ready))throw new Error("Complete KYC, verified pricing and reviewed terms before generating agreement documents.");

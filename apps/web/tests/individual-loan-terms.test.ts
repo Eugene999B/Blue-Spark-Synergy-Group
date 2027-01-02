@@ -83,3 +83,9 @@ test("Super Administrator direct loan approval records identity and audit withou
  const b=saveApplication(s,officer.id,input,c);submitApplication(s,officer.id,b.id,c);assert.equal(b.status,"submitted");reviewApplication(s,admin.id,b.id,true);assert.equal(b.status,"approved");
  assert.equal(isSuperAdministrator({...admin,status:"suspended"}),false);assert.equal(isSuperAdministrator({...admin,mustChangePassword:true}),false);assert.equal(isSuperAdministrator({...admin,branchId:"b"}),false);assert.equal(isSuperAdministrator(officer),false);
 });
+test("monthly flat rate converts to the exact contract duration rate and cannot bypass term limits",()=>{
+ const {s,policy}=fixture(),input={productId:"loan-type-business",termMonths:6,loanTerms:{...terms,monthlyFlatRatePercent:"4.5",ratePercent:"27"}};
+ const p=resolveApplicationProduct(s,input).product;assert.equal(p.annualRatePercent,"27");assert.equal(contract(p,100000,6).quote.interestPesewas,27000);
+ assert.throws(()=>resolveApplicationProduct(s,{...input,loanTerms:{...input.loanTerms,ratePercent:"4.5"}}),/Monthly flat/);
+ policy.maxTermRatePercent="26";assert.throws(()=>resolveApplicationProduct(s,input),/ceiling/);
+});

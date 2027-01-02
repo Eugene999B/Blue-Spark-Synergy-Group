@@ -1,3 +1,4 @@
+import {legacyView,previewLegacyBatch,importLegacyBatch,postLegacyOpening,loanScheduleReport} from "../../../../lib/control/legacy-import";
 import {resolveApplicationProduct,createLoanType,loanTypes,isSuperAdministrator,authorizationDetail} from "../../../../lib/control/engine";
 import {buildReport} from "../../../../lib/control/export-report";
 import {renderReport} from "../../../../lib/control/export-formats";
@@ -9,7 +10,7 @@ import {launchReadiness} from "../../../../lib/control/launch-readiness";
 import {alertView,saveAlertRule,reserveAlertBatch,finishAlertBatch} from "../../../../lib/control/sms-alerts";
 import {publicSupportView,updatePublicTicket,canSupport} from "../../../../lib/control/public-support";
 import {containsSyntheticId} from "../../../../lib/control/test-data";
-import {servicingView,servicingScope,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
+import {servicingView,servicingScope,accountFor,saveMapping,createPlan,cancelPlan,createTransaction,reviewTransaction,postingAllowed,createReconciliation,reviewReconciliation,addFollowup,type Mapping} from "../../../../lib/control/servicing";
 import {portal,staffPortalView,scopedCustomer,addMessage,requestKyc,record,confirmRegisteredPhone} from "../../../../lib/control/customer-portal";
 import {changeStaffAssignment} from "../../../../lib/control/engine";
 import {financialReport,financialRows} from "../../../../lib/control/financial-statements";
@@ -92,12 +93,13 @@ async function actor(state: ControlState, allowPasswordChange = false): Promise<
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const name = path.join("/");
-  if (name !== "shares" && name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="launch-readiness"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support") return json({ error: "Not found" }, 404);
+  if (name !== "shares" && name !== "state" && name !== "session" && name !== "portal" && name !== "sms-centre"&&name!=="sms-alerts"&&name!=="launch-readiness"&&name!=="servicing"&&name!=="accounting/statements"&&name!=="support"&&name!=="legacy-import") return json({ error: "Not found" }, 404);
   try {
     return await readControl(async state => {
       const staff = await sessionStaff(state);
       if(staff?.roleId==="shareholder"&&!["shares","state","session"].includes(name))return json({error:"Shareholder access is read-only."},403);
       if(name==="shares"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);const url=new URL(request.url),today=new Date().toISOString().slice(0,10),from=url.searchParams.get("from")||today.slice(0,4)+"-01-01",to=url.searchParams.get("to")||today;return json(shareholderView(state,staff,from,to,Date.now()));}
+      if(name==="legacy-import"){if(!staff)return json({error:"Sign in required."},401);return json(legacyView(state,staff));}
       if(name==="support"){if(!staff||staff.mustChangePassword)return json({error:"Sign in required."},401);return json(publicSupportView(state,staff,permissionsOf(state,staff)));}
       if(name==="launch-readiness"){
        if(!staff||staff.mustChangePassword||staff.roleId!=="super"||staff.branchId!==null)return json({error:"Administrator access required."},403);
@@ -135,7 +137,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   }
   if (!originOk(request)) return json({ error: "Open this page on its own address before saving." }, 403);
   try {
-    const body = await readBody(request,["customers/evidence/upload","servicing/evidence/upload"].includes(name)?2_810_000:40_000);
+    const body = await readBody(request,["customers/evidence/upload","servicing/evidence/upload"].includes(name)?2_810_000:name.startsWith("legacy-import/")?250_000:40_000);
     if(containsSyntheticId(body)&&!["customers/profile/read","documents/list","export","exports","exports/preview","exports/download","accounting/statements/export"].includes(name))return json({error:"This is a synthetic, read-only pre-launch record. No real operation is permitted."},403);
     if(name==="exports/preview"||name==="exports/download"){
       const format=String(body.format||"") as ReportFormat;
@@ -388,6 +390,18 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
     }
     return await locked(async (state,vault) => {
       const staff = await actor(state);
+      if(name==="legacy-import/preview")return json(previewLegacyBatch(state,staff,body.rows,String(body.branchId||"")));
+      if(name==="legacy-import/commit"||name==="legacy-import/opening"){
+       if(!isSuperAdministrator(staff)||process.env.REAL_CUSTOMER_DATA_ENABLED!=="true"||!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw Error("Confirm administrator password and commissioned customer operations.");
+       if(name==="legacy-import/opening"){const account=accountFor(state,String(body.id||""));if(!account||body.attested!==true)throw Error("Select an imported account and confirm the opening reconciliation.");postLegacyOpening(state,staff,account,postingAllowed());return json({ok:true});}
+       return json({ok:true,records:importLegacyBatch(state,staff,body.rows,String(body.branchId||""),{attested:body.attested===true,phoneAttested:body.phoneAttested===true,postOpening:body.postOpening===true,enabled:postingAllowed()})});
+      }
+      if(name==="servicing/schedule/export"){
+       const a=servicingScope(state,staff,permissionsOf(state,staff),String(body.id||"")),account=accountFor(state,a.id),format=String(body.format||"") as ReportFormat;
+       if(!account||!["pdf","xlsx","docx","csv"].includes(format))throw Error("Choose a released loan and valid format.");
+       const output=await renderReport(loanScheduleReport(state,account),format);recordExport(state,staff.id,"Loan schedule "+a.id+" "+format);
+       return new Response(new Uint8Array(output.bytes).buffer,{headers:{"Content-Type":output.mime,"Content-Disposition":'attachment; filename="blue-spark-repayment-schedule.'+format+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+      }
       if(name==="loan-types/create")return json(createLoanType(state,staff.id,String(body.name||"")));
       const perms=permissionsOf(state,staff);
       const pdf=(bytes:Buffer,filename:string,mime="application/pdf")=>new Response(new Uint8Array(bytes).buffer,{headers:{"Content-Type":mime,"Content-Disposition":'attachment; filename="'+filename+'"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox"}});
@@ -399,7 +413,7 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
        if(name==="servicing/reconciliation"){const direct=isSuperAdministrator(staff);if(direct&&!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw Error("Confirm administrator password.");const r=createReconciliation(state,staff,perms,body as unknown as Parameters<typeof createReconciliation>[3]);if(direct)reviewReconciliation(state,staff,perms,r.id,true,"");return json({ok:true,id:r.id,status:r.status});}
        if(name==="servicing/reconciliation/review"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");reviewReconciliation(state,staff,perms,String(body.id||""),body.confirm===true,String(body.reason||""));return json({ok:true});}
        if(name==="servicing/followup"){const f=addFollowup(state,staff,perms,body as unknown as Parameters<typeof addFollowup>[3]);return json({ok:true,id:f.id});}
-       if(name==="servicing/plan"){const plan=createPlan(state,staff,perms,String(body.id||""),String(body.date||""));return json({ok:true,id:plan.id});}
+       if(name==="servicing/plan"){const plan=createPlan(state,staff,perms,String(body.id||""),String(body.date||""),body.firstDueDate?String(body.firstDueDate):undefined);return json({ok:true,id:plan.id});}
        if(name==="servicing/plan/cancel"){cancelPlan(state,staff,perms,String(body.id||""),String(body.reason||""));return json({ok:true});}
        if(name==="servicing/transaction"){if(!postingAllowed())throw new Error("Financial posting has not been commissioned. Prepare the dated agreement only.");const direct=isSuperAdministrator(staff);if(direct&&!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw Error("Confirm administrator password.");const tx=createTransaction(state,staff,perms,body as unknown as Parameters<typeof createTransaction>[3]);if(direct)reviewTransaction(state,staff,perms,tx.id,true,"",postingAllowed());return json({ok:true,id:tx.id,status:tx.status});}
        if(name==="servicing/review"){if(!await verifyPassword(String(body.currentPassword||""),staff.passwordHash))throw new Error("Confirm reviewer password.");reviewTransaction(state,staff,perms,String(body.id||""),body.confirm===true,String(body.reason||""),postingAllowed());return json({ok:true});}

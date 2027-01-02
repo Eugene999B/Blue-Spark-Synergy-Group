@@ -1,6 +1,6 @@
 import {isSuperAdministrator,authorizationDetail,type ControlState,type Staff,type Permission} from "./engine.ts";
 export type JournalLine={accountId:string;debitPesewas:number;creditPesewas:number};
-export type JournalDraft={id:string;branchId:string;date:string;reference:string;description:string;lines:JournalLine[];status:"pending"|"reviewed"|"returned"|"posted";createdBy:string;createdAt:string;decidedBy?:string;decidedAt?:string;reason?:string;postedBy?:string;postedAt?:string;sourceReference?:string;reversesId?:string;reversedById?:string};
+export type JournalDraft={migrationOpening?:boolean;id:string;branchId:string;date:string;reference:string;description:string;lines:JournalLine[];status:"pending"|"reviewed"|"returned"|"posted";createdBy:string;createdAt:string;decidedBy?:string;decidedAt?:string;reason?:string;postedBy?:string;postedAt?:string;sourceReference?:string;reversesId?:string;reversedById?:string};
 export function journalTotals(lines:JournalLine[]){
  const debit=lines.reduce((n,x)=>n+BigInt(x.debitPesewas),BigInt(0)),credit=lines.reduce((n,x)=>n+BigInt(x.creditPesewas),BigInt(0));
  if(debit>BigInt(Number.MAX_SAFE_INTEGER)||credit>BigInt(Number.MAX_SAFE_INTEGER))throw new Error("Journal amount is too large.");
@@ -62,7 +62,7 @@ export function postJournal(state:ControlState,viewer:Staff,p:Permission[],id:st
  state.audit.unshift({at:j.postedAt,actorId:viewer.id,action:"journal.post",detail:authorizationDetail(viewer,j.id)});
 }
 export function prepareJournalReversal(state:ControlState,viewer:Staff,p:Permission[],id:string,date:string,reference:string,reason:string){
- const original=state.journalDrafts?.find(j=>j.id===id&&j.status==="posted"&&!j.reversesId&&!j.reversedById);
+ const original=state.journalDrafts?.find(j=>j.id===id&&j.status==="posted"&&!j.migrationOpening&&!j.reversesId&&!j.reversedById);
  if(!original||!journalScope(viewer,p,original.branchId)||reason.trim().length<8||date<original.date||state.journalDrafts?.some(j=>j.reversesId===id&&j.status!=="returned"))throw new Error("Choose an unreversed journal and a valid correction reason and date.");
  const j=createJournal(state,viewer,p,{branchId:original.branchId,date,reference,description:"Reversal: "+reason.trim(),lines:original.lines.map(l=>({accountId:l.accountId,debitPesewas:l.creditPesewas,creditPesewas:l.debitPesewas}))});j.reversesId=original.id;return j;
 }

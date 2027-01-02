@@ -50,7 +50,7 @@ export interface BusinessPolicy extends BusinessLimits {
 }
 export type LateMode="NONE"|"ANNUAL_DAILY"|"ONCE"|"RECURRING";
 export interface LoanType {id:string;name:string;code:string}
-export interface LoanTerms {ratePercent:string;rateBasis:"ANNUAL"|"FOR_THE_TERM";method:"FLAT"|"REDUCING";frequency:"WEEKLY"|"MONTHLY";lateMode:LateMode;lateRatePercent:string;lateIntervalDays:number;graceDays:number;processingFeeBps:number;processingFeePesewas:number;collateralBps:number;collateralFixedPesewas:number;allowPartial:boolean}
+export interface LoanTerms {monthlyFlatRatePercent?:string;ratePercent:string;rateBasis:"ANNUAL"|"FOR_THE_TERM";method:"FLAT"|"REDUCING";frequency:"WEEKLY"|"MONTHLY";lateMode:LateMode;lateRatePercent:string;lateIntervalDays:number;graceDays:number;processingFeeBps:number;processingFeePesewas:number;collateralBps:number;collateralFixedPesewas:number;allowPartial:boolean}
 export const defaultLoanTypes:readonly LoanType[]=[{id:"loan-type-business",code:"BUSINESS",name:"Business Loan"},{id:"loan-type-salary",code:"SALARY",name:"Salary Loan"}];
 export function loanTypes(state:Pick<ControlState,"loanTypes">):LoanType[]{return [...defaultLoanTypes,...(state.loanTypes||[])];}
 export function createLoanType(state:ControlState,actorId:string,name:string):LoanType{
@@ -77,11 +77,13 @@ export interface Product {
 }
 export interface AuditEvent { at: string; actorId: string; action: string; detail: string }
 export type ApplicationStatus = "draft" | "submitted" | "recommended" | "approved" | "declined" | "cancelled";
-export interface Customer { id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; portalPhoneConfirmedAt?:string; portalPhoneConfirmedBy?:string; registeredAt?:string; privacyConsentAt?:string; smsServiceConsentAt?:string }
+export interface Customer { location?:string;alternatePhone?:string;portalMigrationAuthorizedAt?:string;id: string; name: string; phone: string; branchId: string; createdBy: string; active: boolean; identityReviewRef?:string; identityReviewedBy?:string; createdByViewer?:boolean; portalBlocked?:boolean; portalBindingVerifiedAt?:string; portalPhoneConfirmedAt?:string; portalPhoneConfirmedBy?:string; registeredAt?:string; privacyConsentAt?:string; smsServiceConsentAt?:string }
 export const guarantorRelationships=["Family member","Spouse / partner","Friend","Employer","Work colleague","Business associate","Other"] as const;
 export interface GuarantorEvidence {name:string;phone:string;consentRef:string;liabilityPesewas:number;relationship?:string;residentialArea?:string;occupation?:string;identityRef?:string;consentConfirmed?:boolean}
 export type GuarantorInput=GuarantorEvidence&{retainPhoneAt?:number};
 export interface Application {
+  legacyImported?:boolean;
+  legacyFinancial?:{actualNetReceivedPesewas:number|null;processingFeePesewas:number|null;priorLoanCreditPesewas:number|null;sourceRate:string;lienExempt:boolean};
   loanTerms?:LoanTerms; manualRatePercent?:string; manualRateReason?:string; termsVersion?:number; createdAt?:string; updatedAt?:string; id: string; customerId: string; productId: string; branchId: string; principalPesewas: number; termMonths: number;
   purpose: string; guarantors: number; monthlyIncomePesewas: number; status: ApplicationStatus; originatedBy: string; reviewedBy: string | null; decidedBy: string | null;
   feePesewas: number; interestPesewas: number; repaymentPesewas: number;
@@ -92,6 +94,7 @@ export type InviteStatus = "sending" | "sent" | "failed" | "revoked" | "accepted
 export interface StaffInvite { id:string; name:string; phone:string; roleId:string; branchId:string|null; issuedBy:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus; shareBps?:number; shareReference?:string; otp?:import("./staff-invitation.ts").InviteOtp; otpHistory?:import("./staff-invitation.ts").InviteOtpDelivery[] }
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
+  legacyDrafts?:import("./legacy-import").LegacyDraft[];
   loanTypes?:LoanType[];
   shares?:ShareData;
   staffInviteQuota?:import("./staff-invite-privacy").StaffInviteQuota;
@@ -455,7 +458,7 @@ export function applicationProduct(product:Product,rate?:string,reason?:string):
 }
 /** Per-file financial terms. The category has no preconfigured price. Institution
  * ceilings and maker/checker remain authoritative; the snapshot is immutable after approval. */
-export function resolveApplicationProduct(state:ControlState,target:Pick<ApplicationInput,"productId"|"loanTerms"|"manualRatePercent"|"manualRateReason">):{product:Product;businessPolicy:BusinessPolicy}{
+export function resolveApplicationProduct(state:ControlState,target:Pick<ApplicationInput,"productId"|"loanTerms"|"manualRatePercent"|"manualRateReason">&{termMonths?:number}):{product:Product;businessPolicy:BusinessPolicy}{
  const terms=target.loanTerms;
  if(!terms){
   const legacy=state.products.find(p=>p.id===target.productId&&p.status==="approved"&&p.pricingVerified&&!p.id.startsWith("bs-test-v1-"));if(!legacy)throw Error("Choose a loan type and enter its terms.");
@@ -467,6 +470,7 @@ export function resolveApplicationProduct(state:ControlState,target:Pick<Applica
  const businessPolicy=activeBusinessPolicy(state);if(!businessPolicy)throw Error("An approved institution lending policy is required before preparing loans.");
  if(typeof terms!=="object"||!["FLAT","REDUCING"].includes(terms.method)||!["ANNUAL","FOR_THE_TERM"].includes(terms.rateBasis)||!["WEEKLY","MONTHLY"].includes(terms.frequency)||!["NONE","ANNUAL_DAILY","ONCE","RECURRING"].includes(terms.lateMode)||typeof terms.ratePercent!=="string"||typeof terms.lateRatePercent!=="string"||typeof terms.allowPartial!=="boolean")throw Error("Enter all loan terms.");
  const rate=percentMillionths(terms.ratePercent),late=percentMillionths(terms.lateRatePercent);
+ if(terms.monthlyFlatRatePercent!==undefined){const monthly=percentMillionths(terms.monthlyFlatRatePercent);if(terms.rateBasis!=="FOR_THE_TERM"||terms.method!=="FLAT"||monthly<100000||!Number.isInteger(target.termMonths)||Number(target.termMonths)<1||monthly*Number(target.termMonths)!==rate)throw Error("Monthly flat interest must equal the rate for the entire loan duration.");}
  if(rate<100000)throw Error("Interest must be at least 0.1%.");
  if(terms.method==="REDUCING"&&terms.rateBasis!=="ANNUAL")throw Error("Reducing balance requires a yearly interest rate.");
  if(terms.lateMode==="NONE"?late!==0:late===0)throw Error("Enter a positive overdue percentage or choose no overdue charge.");
@@ -619,7 +623,7 @@ export function createCustomer(state: ControlState, actorId: string, input: { na
   if (!branch) throw new Error("Choose an active branch.");
   branchOk(state, actor, branch.id, false);
   const phone = normalizePhone(input.phone);
-  if (state.customers.some(item => item.phone === phone)) throw new Error("A customer already uses that phone number. Restore the existing record instead.");
+  if (state.customers.some(item => item.phone === phone || item.alternatePhone === phone)) throw new Error("A customer already uses that phone number. Restore the existing record instead.");
   const customer: Customer = { id: crypto.randomUUID(), name: cleanName(input.name), phone, branchId: branch.id, createdBy: actorId, active: true };
   state.customers.push(customer);
   audit(state, actorId, "customer.create", branch.code);
@@ -694,7 +698,7 @@ export function saveApplication(state:ControlState,actorId:string,input:Applicat
   const incomeEvidence=String(input.incomeEvidenceRef||"").trim().slice(0,100);
   const price=priceProduct(pricingProduct,input.principalPesewas,input.termMonths,input.monthlyIncomePesewas,canonical,external+existingCommitment(state,customer.id,previous?.id));
   if(!price.eligible)throw new Error(price.reasons[0]||"Application is not affordable.");
-  const app:Application={loanTerms:input.loanTerms?{ratePercent:pricingProduct.annualRatePercent,rateBasis:pricingProduct.rateBasis,method:pricingProduct.method,frequency:pricingProduct.frequency,lateMode:pricingProduct.lateMode!,lateRatePercent:pricingProduct.lateAnnualRatePercent,lateIntervalDays:pricingProduct.lateIntervalDays!,graceDays:pricingProduct.graceDays,processingFeeBps:pricingProduct.processingFeeBps,processingFeePesewas:pricingProduct.processingFeePesewas,collateralBps:pricingProduct.collateralBps,collateralFixedPesewas:pricingProduct.collateralFixedPesewas,allowPartial:pricingProduct.allowPartial}:undefined,manualRatePercent:pricingProduct.annualRatePercent,manualRateReason:input.loanTerms?undefined:input.manualRateReason?.trim()||undefined,createdAt:previous?.createdAt||(!previous?new Date().toISOString():undefined),updatedAt:new Date().toISOString(),id:previous?.id||crypto.randomUUID(),customerId:customer.id,productId:product.id,branchId:customer.branchId,principalPesewas:input.principalPesewas,termMonths:input.termMonths,purpose,guarantors:evidence.length,guarantorEvidence:evidence,monthlyIncomePesewas:input.monthlyIncomePesewas,externalDebtPesewas:external,incomeEvidenceRef:incomeEvidence,status:"draft",originatedBy:actorId,reviewedBy:null,decidedBy:null,feePesewas:price.processingFeePesewas,interestPesewas:price.interestPesewas,repaymentPesewas:price.repaymentPesewas,price,policy:structuredClone(pricingProduct),businessPolicyVersion:businessPolicy.version,decisionReason:previous?.decisionReason};
+  const app:Application={loanTerms:input.loanTerms?{monthlyFlatRatePercent:input.loanTerms.monthlyFlatRatePercent,ratePercent:pricingProduct.annualRatePercent,rateBasis:pricingProduct.rateBasis,method:pricingProduct.method,frequency:pricingProduct.frequency,lateMode:pricingProduct.lateMode!,lateRatePercent:pricingProduct.lateAnnualRatePercent,lateIntervalDays:pricingProduct.lateIntervalDays!,graceDays:pricingProduct.graceDays,processingFeeBps:pricingProduct.processingFeeBps,processingFeePesewas:pricingProduct.processingFeePesewas,collateralBps:pricingProduct.collateralBps,collateralFixedPesewas:pricingProduct.collateralFixedPesewas,allowPartial:pricingProduct.allowPartial}:undefined,manualRatePercent:pricingProduct.annualRatePercent,manualRateReason:input.loanTerms?undefined:input.manualRateReason?.trim()||undefined,createdAt:previous?.createdAt||(!previous?new Date().toISOString():undefined),updatedAt:new Date().toISOString(),id:previous?.id||crypto.randomUUID(),customerId:customer.id,productId:product.id,branchId:customer.branchId,principalPesewas:input.principalPesewas,termMonths:input.termMonths,purpose,guarantors:evidence.length,guarantorEvidence:evidence,monthlyIncomePesewas:input.monthlyIncomePesewas,externalDebtPesewas:external,incomeEvidenceRef:incomeEvidence,status:"draft",originatedBy:actorId,reviewedBy:null,decidedBy:null,feePesewas:price.processingFeePesewas,interestPesewas:price.interestPesewas,repaymentPesewas:price.repaymentPesewas,price,policy:structuredClone(pricingProduct),businessPolicyVersion:businessPolicy.version,decisionReason:previous?.decisionReason};
   if(previous)Object.assign(previous,app);else state.applications.push(app);
   audit(state,actorId,"application.draft",app.id+" · "+product.code);return previous||app;
 }
@@ -869,7 +873,7 @@ export function publicState(state: ControlState, viewer: Staff) {
     businessPolicies: permissions.has("organization.write")||permissions.has("products.approve")||permissions.has("products.propose")||applicationRead ? state.businessPolicies : [],
     loanTypes:loanTypes(state),
     products: state.products.filter(p => p.status === "approved" || permissions.has("products.propose") || permissions.has("products.approve")),
-    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&state.customerPortal?.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedBy&&k.verifiedAt)?"verified":undefined,identityReviewedBy:applicationRead?state.customerPortal?.kyc.find(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric")?.verifiedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
+    customers: customerRead ? state.customers.filter(c => branch(c.branchId)).map(c => ({ id:c.id,name:c.name,phone:maskPhone(c.phone),location:c.location,alternatePhone:c.alternatePhone?maskPhone(c.alternatePhone):undefined,branchId:c.branchId,active:c.active,identityReviewRef:applicationRead&&state.customerPortal?.kyc.some(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric"&&k.reference&&k.verifiedBy&&k.verifiedAt)?"verified":undefined,identityReviewedBy:applicationRead?state.customerPortal?.kyc.find(k=>k.customerId===c.id&&k.status==="verified"&&k.method==="authorized_biometric")?.verifiedBy:undefined,createdByViewer:c.createdBy===viewer.id })) : [],
     applications: applicationRead ? state.applications.filter(a => branch(a.branchId) && (!permissions.has("lending.originate") || permissions.has("lending.branch_review") || permissions.has("lending.head_office") || a.originatedBy===viewer.id)).map(a=>({...a,servicingStatus:state.servicing?.accounts.some(ac=>ac.applicationId===a.id)?(totalDue(state.servicing.accounts.find(ac=>ac.applicationId===a.id)!)===0?"settled":"released"):undefined,guarantorEvidence:a.guarantorEvidence?.map(g=>({...g,phone:maskPhone(g.phone)}))})) : [],
     audit: all && permissions.has("audit.read") ? state.audit : [],
     staff: permissions.has("staff.write") ? state.staff.filter(s => branch(s.branchId)).map(s => ({ id: s.id, name: s.name, phone: maskPhone(s.phone), roleId: s.roleId, branchId: s.branchId, status: s.status, mustChangePassword: s.mustChangePassword, ...(viewer.roleId==="super"?{dateOfBirth:s.dateOfBirth,email:s.email,phoneVerifiedAt:s.phoneVerifiedAt,shareholder:!!state.shares?.positions.some(p=>p.staffId===s.id&&p.bps>0)}:{}) })) : [],
