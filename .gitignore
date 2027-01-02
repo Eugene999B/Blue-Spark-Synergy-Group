@@ -1,0 +1,16 @@
+node_modules/
+.next/
+dist/
+build/
+.gradle/
+**/.gradle/
+**/build/
+.env
+.env.*
+!.env.example
+*.log
+*.tsbuildinfo
+.data/
+.DS_Store
+.idea/
+*.iml

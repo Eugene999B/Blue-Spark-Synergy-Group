@@ -1,0 +1,22 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {emptyState,addFirstAdministrator,createStaff} from "../lib/control/engine.ts";
+import {createPublicTicket,publicSupportView,updatePublicTicket} from "../lib/control/public-support.ts";
+const key=Buffer.alloc(32,5),now=Date.now();
+test("Public enquiries are private, durable, branch-routed, rate-limited and resolve with outcome",()=>{
+ const state=emptyState();state.branches.push({id:"a",code:"A",name:"Branch A",active:true},{id:"b",code:"B",name:"Branch B",active:true});
+ const admin=addFirstAdministrator(state,{name:"Support Administrator",phone:"0244000001",password:"Strong-Example-123"},"hash"),a=createStaff(state,admin.id,{name:"Branch Support A",phone:"0244000002",roleId:"support",branchId:"a",password:"Strong-Example-123"},"hash"),b=createStaff(state,admin.id,{name:"Branch Support B",phone:"0244000003",roleId:"support",branchId:"b",password:"Strong-Example-123"},"hash");
+ const input={name:"Fictional Customer",phone:"0244000091",topic:"loan",message:"How do I apply for a business loan?",consent:true,email:"example@example.invalid"};
+ assert.throws(()=>createPublicTicket(state,{...input,consent:false},key,"test",now),/consent/);
+ const id=createPublicTicket(state,input,key,"test",now)!;assert.ok(id.startsWith("BSQ-"));
+ assert.equal(createPublicTicket(state,input,key,"test",now+100),id);assert.equal(state.customers.length,0);
+ assert.equal(publicSupportView(state,a,["customers.support"]).tickets.length,0);
+ assert.equal(publicSupportView(state,admin,["customers.support","scope.all"]).tickets.length,1);
+ updatePublicTicket(state,admin,["customers.support","scope.all"],{id,branchId:"a",status:"working"});assert.equal(publicSupportView(state,a,["customers.support"]).tickets.length,1);assert.equal(publicSupportView(state,b,["customers.support"]).tickets.length,0);
+ assert.throws(()=>updatePublicTicket(state,b,["customers.support"],{id,status:"resolved",note:"Wrong branch"}),/not found/);
+ assert.throws(()=>updatePublicTicket(state,a,["customers.support"],{id,status:"resolved"}),/outcome/);
+ updatePublicTicket(state,a,["customers.support"],{id,status:"resolved",note:"Contacted customer"});assert.equal(publicSupportView(state,a,["customers.support"]).tickets[0].status,"resolved");
+ createPublicTicket(state,{...input,message:"Second enquiry"},key,"test",now+200);createPublicTicket(state,{...input,message:"Third enquiry"},key,"test",now+300);
+ assert.equal(createPublicTicket(state,{...input,message:"Fourth enquiry"},key,"test",now+400),null);
+ assert.throws(()=>publicSupportView(state,a,["customers.read"]),/permission/);
+});

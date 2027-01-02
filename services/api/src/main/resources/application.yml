@@ -1,0 +1,23 @@
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+spring:
+  application:
+    name: blue-spark-api
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  main:
+    banner-mode: "off"
+blue-spark:
+  operations:
+    enabled: false
+    phone-identity-enabled: false
+    customer-registration-enabled: false
+  safety:
+    real-data-enabled: false
+    financial-posting-enabled: false
+    sms-enabled: false

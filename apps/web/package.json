@@ -1,0 +1,35 @@
+{
+  "name": "blue-spark-web",
+  "version": "0.12.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test:theme": "node --experimental-strip-types --test tests/theme-bootstrap.test.ts",
+    "test:seo": "node --experimental-strip-types --test tests/search-policy.test.ts",
+    "test:exports": "node tests/exports-smoke.mjs",
+    "test:navigation": "node tests/navigation-smoke.mjs",
+    "test:control": "node --experimental-strip-types --test tests/control-plane.test.ts tests/reporting.test.ts tests/customer-portal.test.ts tests/sms-centre.test.ts tests/sms-alerts.test.ts tests/case-files.test.ts tests/servicing.test.ts tests/synthetic-data.test.ts tests/public-support.test.ts tests/audit-hardening.test.ts tests/cold-start-and-profile-cache.test.ts tests/launch-readiness.test.ts tests/shares.test.ts tests/export-report.test.ts tests/individual-loan-terms.test.ts tests/legacy-import.test.ts tests/owner-legacy-migration.test.ts"
+  },
+  "dependencies": {
+    "jose": "6.1.0",
+    "jszip": "3.10.2",
+    "lucide-react": "^0.468.0",
+    "next": "15.5.31",
+    "pdf-lib": "1.17.1",
+    "pg": "^8.23.1",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.3"
+  },
+  "overrides": {
+    "postcss": "8.5.35"
+  }
+}

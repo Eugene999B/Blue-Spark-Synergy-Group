@@ -1,0 +1,102 @@
+name: Verify foundation
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+concurrency:
+  group: blue-spark-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run typecheck
+      - run: npm run test:control
+      - run: npm run test:theme
+      - run: npm run test:seo
+      - run: npm run build
+      - name: Verify live route security and isolated administrator activation
+        run: |
+          export BLUE_SPARK_LOCAL_TEST=true
+          export BLUE_SPARK_CONTROL_FILE="$(mktemp -u /tmp/blue-spark-ci.XXXXXX)"
+          export BLUE_SPARK_SETUP_TOKEN="$(openssl rand -hex 32)"
+          export BLUE_SPARK_SETUP_PHONE=0244000099
+          export BLUE_SPARK_CONTROL_KEY="$(openssl rand -base64 32)"
+          export REAL_CUSTOMER_DATA_ENABLED=false
+          export FINANCIAL_POSTING_ENABLED=false
+          npm run start > /tmp/blue-spark-web.log 2>&1 &
+          APP_PID=$!
+          trap 'kill "$APP_PID" || true; rm -f "$BLUE_SPARK_CONTROL_FILE"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          npm run test:navigation
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+      - run: gradle test --no-daemon
+
+  database:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: bluespark_staging
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bluespark_staging"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-only-password
+      PGDATABASE: bluespark_staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create staging schema (isolated CI Postgres only)
+        run: psql -v ON_ERROR_STOP=1 -f database/staging/001_identity_customer_security.sql
+      - name: Verify branch isolation, OTP privacy and default-deny grants
+        run: psql -v ON_ERROR_STOP=1 -f database/staging/verify_branch_isolation.sql
+      - name: Verify audited customer and guarantor registration
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/staging/002_customer_registration.sql
+          psql -v ON_ERROR_STOP=1 -f database/staging/verify_registration.sql
+      - name: Verify phone identity linking and isolation
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/staging/003_phone_identity.sql
+          psql -v ON_ERROR_STOP=1 -f database/staging/verify_phone_identity.sql
+      - name: Verify SMS reservation replay and throttling
+        run: |
+          psql -v ON_ERROR_STOP=1 -f database/staging/004_identity_sms.sql
+          psql -v ON_ERROR_STOP=1 -f database/staging/verify_identity_sms.sql
