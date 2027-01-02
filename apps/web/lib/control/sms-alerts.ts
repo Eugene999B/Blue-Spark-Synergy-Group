@@ -96,7 +96,7 @@ function event(s:ControlState,id:string,branch:string|null,customerId:string|und
 /** Captures new committed audit records and changed loan status, never replays historical records. */
 export function captureSmsAlerts(s:ControlState,events:AuditEvent[],before:Map<string,string>,now=Date.now()){
  if(!s.smsAlerts||!s.smsPolicy?.senderApproved||!Object.values(s.smsAlerts.rules).some(r=>r.enabled))return;
- for(const a of s.applications){const prior=before.get(a.id);if(synthetic(a.id)||synthetic(a.branchId)||synthetic(a.customerId)||prior===a.status)continue;
+ for(const a of s.applications){const prior=before.get(a.id);if(synthetic(a.id)||synthetic(a.branchId)||synthetic(a.customerId)||prior===a.status||a.legacyImported&&!prior)continue;
   if(a.status==="submitted"||a.status==="recommended")event(s,"application",a.branchId,undefined,randomUUID(),now);
   if(["approved","declined","cancelled"].includes(a.status)||a.status==="draft"&&prior&&prior!=="draft")event(s,"decision",a.branchId,a.customerId,randomUUID(),now);
  }

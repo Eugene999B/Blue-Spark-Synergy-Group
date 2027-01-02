@@ -1,4 +1,4 @@
-import {isSuperAdministrator,authorizationDetail,type ControlState,type Staff,type Permission} from "./engine.ts";
+import {isSuperAdministrator,authorizationDetail,actorDisplayName,type ControlState,type Staff,type Permission} from "./engine.ts";
 export type JournalLine={accountId:string;debitPesewas:number;creditPesewas:number};
 export type JournalDraft={migrationOpening?:boolean;id:string;branchId:string;date:string;reference:string;description:string;lines:JournalLine[];status:"pending"|"reviewed"|"returned"|"posted";createdBy:string;createdAt:string;decidedBy?:string;decidedAt?:string;reason?:string;postedBy?:string;postedAt?:string;sourceReference?:string;reversesId?:string;reversedById?:string};
 export function journalTotals(lines:JournalLine[]){
@@ -8,7 +8,7 @@ export function journalTotals(lines:JournalLine[]){
 }
 export function journalScope(viewer:Staff,permissions:readonly string[],id:string){return viewer.branchId!==null?viewer.branchId===id:permissions.includes("scope.all");}
 export function journalView(state:ControlState,viewer:Staff,permissions:Permission[]){
- return permissions.includes("finance.read")?(state.journalDrafts||[]).filter(x=>journalScope(viewer,permissions,x.branchId)).map(x=>({...x,createdByName:state.staff.find(s=>s.id===x.createdBy)?.name||"Staff",decidedByName:state.staff.find(s=>s.id===x.decidedBy)?.name||undefined,postedByName:state.staff.find(s=>s.id===x.postedBy)?.name||undefined})).reverse():[];
+ return permissions.includes("finance.read")?(state.journalDrafts||[]).filter(x=>journalScope(viewer,permissions,x.branchId)).map(x=>({...x,createdByName:actorDisplayName(state,x.createdBy)||"Staff",decidedByName:actorDisplayName(state,x.decidedBy),postedByName:actorDisplayName(state,x.postedBy)})).reverse():[];
 }
 export function validateJournal(state:ControlState,input:{branchId:string;date:string;reference:string;description:string;lines:JournalLine[]}){
  const branch=state.branches.find(b=>b.id===input.branchId&&b.active);if(!branch)throw new Error("Choose an active branch.");

@@ -20,7 +20,9 @@ export const PERMISSIONS = [
 export type Permission = typeof PERMISSIONS[number];
 
 export const isSuperAdministrator=(staff:Pick<Staff,"roleId"|"branchId"|"status"|"mustChangePassword"|"id">)=>staff.roleId==="super"&&staff.branchId===null&&staff.status==="active"&&!staff.mustChangePassword&&!staff.id.startsWith("bs-test-v1-");
-export const authorizationDetail=(staff:Staff,id:string,detail="")=>id+(isSuperAdministrator(staff)?" · Super Administrator direct authorization":"")+(detail?" · "+detail:"");
+export const OWNER_MIGRATION_ACTOR="system:owner-legacy-import";
+export const actorDisplayName=(state:ControlState,id:string|undefined)=>id===OWNER_MIGRATION_ACTOR?"Owner-authorized historical migration":state.staff.find(x=>x.id===id)?.name;
+export const authorizationDetail=(staff:Staff,id:string,detail="")=>id+(staff.id===OWNER_MIGRATION_ACTOR?" · Owner-authorized historical migration":isSuperAdministrator(staff)?" · Super Administrator direct authorization":"")+(detail?" · "+detail:"");
 export type ProductStatus = "draft" | "pending" | "approved" | "retired";
 export type StaffStatus = "active" | "suspended";
 const PHONE = /^\+233[235][0-9]{8}$/;
@@ -95,6 +97,7 @@ export interface StaffInvite { id:string; name:string; phone:string; roleId:stri
 export interface StaffRecovery { id:string; staffId:string; issuedAt:number; expiresAt:number; tokenHash:string; status:InviteStatus }
 export interface ControlState {
   legacyDrafts?:import("./legacy-import").LegacyDraft[];
+  ownerLegacyMigration?:import("./owner-legacy-migration").OwnerMigrationState;
   loanTypes?:LoanType[];
   shares?:ShareData;
   staffInviteQuota?:import("./staff-invite-privacy").StaffInviteQuota;
