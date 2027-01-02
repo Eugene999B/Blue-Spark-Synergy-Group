@@ -2,6 +2,7 @@
 import {blankProduct,contractInput,flatInterestPesewas,priceProduct,type ControlState,type CanonicalContract,type Product,type Application,type Staff} from "./engine.ts";
 import type {JournalLine} from "./journal.ts";
 import {datedSchedule,type Mapping,type LoanAccount,type Transaction} from "./servicing.ts";
+import {accountMetrics,activePayment} from "./loan-metrics.ts";
 const prefix="bs-test-v1-";
 export const isSyntheticId=(value:unknown):value is string=>typeof value==="string"&&value.startsWith(prefix);
 export function containsSyntheticId(value:unknown):boolean{return isSyntheticId(value)||(Array.isArray(value)?value.some(containsSyntheticId):!!value&&typeof value==="object"&&Object.values(value).some(containsSyntheticId));}
@@ -72,16 +73,57 @@ export function seedSyntheticData(s:ControlState,now=new Date()){
  s.audit.unshift({at:now.toISOString(),actorId:"system",action:"test_data.populate",detail:"TEST v1: fictional portfolio only; all records identified by bs-test-v1-; no money or SMS moved."});
  return {changed:true,customers:36,applications:36,branches:3,loans:18,transactions:d.transactions.filter(t=>isSyntheticId(t.id)).length};
 }
+/** Counts and reconciliation only: no names, account IDs, phone numbers or secrets. */
+export function realPortfolioCheck(s:ControlState,asOf=new Date().toISOString().slice(0,10)){
+ const real=<T extends {id:string}>(rows:T[])=>rows.filter(x=>!isSyntheticId(x.id));
+ const customers=real(s.customers),staff=real(s.staff),branches=real(s.branches),apps=real(s.applications),accounts=real(s.servicing?.accounts||[]),transactions=real(s.servicing?.transactions||[]),journals=real(s.journalDrafts||[]),ledgers=real(s.ledgerAccounts||[]);
+ const customerById=new Map(customers.map(x=>[x.id,x])),appById=new Map(apps.map(x=>[x.id,x])),branchIds=new Set(branches.map(x=>x.id)),ledgerIds=new Set(ledgers.map(x=>x.id));
+ const issues={accountLink:0,schedule:0,paymentAllocation:0,collateral:0,lateInterest:0,openingBalance:0,journal:0,customerBranch:0,staffBranch:0};
+ const totals={principalPesewas:0,contractPesewas:0,repaymentsPesewas:0,contractBalancePesewas:0,lateInterestPesewas:0,collateralHeldPesewas:0};
+ const minor=(n:number)=>Number.isSafeInteger(n)&&n>=0;
+ const validDate=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ for(const c of customers)if(!branchIds.has(c.branchId))issues.customerBranch++;
+ for(const st of staff)if(st.branchId&&!branchIds.has(st.branchId))issues.staffBranch++;
+ const paymentsByApp=new Map<string,Transaction[]>();for(const t of transactions.filter(activePayment)){const rows=paymentsByApp.get(t.applicationId)||[];rows.push(t);paymentsByApp.set(t.applicationId,rows);}
+ for(const a of accounts){
+  const app=appById.get(a.applicationId),customer=customerById.get(a.customerId),dues=a.dues||[],p=paymentsByApp.get(a.applicationId)||[];
+  if(!app||!customer||!branchIds.has(a.branchId)||app.customerId!==a.customerId||app.branchId!==a.branchId||customer.branchId!==a.branchId||app.principalPesewas!==a.principalPesewas||app.repaymentPesewas!==a.totalRepaymentPesewas)issues.accountLink++;
+  const per=(key:"principalPesewas"|"interestPesewas"|"paymentPesewas"|"principalPaid"|"interestPaid")=>dues.reduce((n,d)=>n+d[key],0);
+  const principal=per("principalPesewas"),interest=per("interestPesewas"),contract=per("paymentPesewas"),paidPrincipal=per("principalPaid"),paidInterest=per("interestPaid");
+  if(!dues.length||!minor(a.principalPesewas)||!minor(a.totalRepaymentPesewas)||principal!==a.principalPesewas||contract!==a.totalRepaymentPesewas||principal+interest!==contract||!validDate(a.releaseDate)||dues.some((d,i)=>d.number!==i+1||!validDate(d.date)||d.date<a.releaseDate||i>0&&d.date<=dues[i-1].date||![d.principalPesewas,d.interestPesewas,d.paymentPesewas,d.principalPaid,d.interestPaid].every(minor)||d.principalPesewas+d.interestPesewas!==d.paymentPesewas||d.principalPaid>d.principalPesewas||d.interestPaid>d.interestPesewas))issues.schedule++;
+  const paid=p.reduce((n,t)=>n+t.amountPesewas,0),tp=p.reduce((n,t)=>n+(t.principalPesewas||0),0),ti=p.reduce((n,t)=>n+(t.interestPesewas||0),0),tl=p.reduce((n,t)=>n+(t.lateInterestPesewas||0),0);
+  if(paid!==tp+ti+tl||tp!==paidPrincipal||ti!==paidInterest||tl!==(a.lateInterest?.paidPesewas||0)||p.some(t=>!minor(t.amountPesewas)||!validDate(t.date)||t.date<a.releaseDate||t.date>asOf))issues.paymentAllocation++;
+  if(!minor(a.collateralHeldPesewas)||!minor(a.collateralReturnedPesewas)||a.collateralReturnedPesewas>a.collateralHeldPesewas||a.legacy?.lienExempt&&a.collateralHeldPesewas!==0)issues.collateral++;
+  if(a.legacy?.openingPostedAt&&a.legacy.openingJournalId&&!journals.some(j=>j.id===a.legacy?.openingJournalId&&j.status==="posted"&&j.migrationOpening))issues.openingBalance++;
+  totals.principalPesewas+=a.principalPesewas;totals.contractPesewas+=a.totalRepaymentPesewas;totals.repaymentsPesewas+=paid;totals.contractBalancePesewas+=contract-paidPrincipal-paidInterest;totals.collateralHeldPesewas+=a.collateralHeldPesewas-a.collateralReturnedPesewas;
+  try{totals.lateInterestPesewas+=accountMetrics(a,asOf).lateInterest;}catch{issues.lateInterest++;}
+ }
+ for(const j of journals.filter(x=>x.status==="posted")){if(!j.lines.length||j.lines.some(l=>!ledgerIds.has(l.accountId)||!minor(l.debitPesewas)||!minor(l.creditPesewas))||j.lines.reduce((n,l)=>n+l.debitPesewas-l.creditPesewas,0)!==0)issues.journal++;}
+ for(const t of transactions.filter(x=>x.status==="posted"&&x.source!=="legacy_import")){if(!t.lines?.length||t.lines.some(l=>!ledgerIds.has(l.accountId)||!minor(l.debitPesewas)||!minor(l.creditPesewas))||t.lines.reduce((n,l)=>n+l.debitPesewas-l.creditPesewas,0)!==0)issues.journal++;}
+ return {asOf,staff:staff.length,activeAdministrators:staff.filter(x=>x.roleId==="super"&&x.status==="active").length,branches:branches.length,customers:customers.length,applications:apps.length,loanAccounts:accounts.length,legacyLoans:accounts.filter(a=>!!a.legacy).length,legacyPending:s.legacyDrafts?.length||0,legacyOpeningPending:accounts.filter(a=>a.legacy&&!a.legacy.openingPostedAt).length,paymentRecords:transactions.filter(activePayment).length,ledgerAccounts:ledgers.length,postedJournals:journals.filter(j=>j.status==="posted").length,totals,issues};
+}
+/** The initial test cohort is entirely reproducible from seedSyntheticData. Do not infer demo ownership from names. */
 export function purgeSyntheticData(s:ControlState,now=new Date()){
- if(!s.syntheticTestData)return {changed:false};
- const own=<T extends {id:string}>(rows:T[])=>rows.filter(x=>!isSyntheticId(x.id));
- // Reject cleanup if an unexpected operational record references the synthetic cohort.
- const linked=(rows:unknown[])=>rows.some(r=>!!r&&typeof r==="object"&&!isSyntheticId((r as {id?:string}).id)&&containsSyntheticId(r));
- if(linked([...s.customers,...s.applications,...s.staff,...s.products,...(s.servicing?.transactions||[]),...(s.journalDrafts||[])]))throw new Error("Unexpected linkage to test records; review before removal.");
- s.branches=own(s.branches);s.staff=own(s.staff);s.products=own(s.products);s.customers=own(s.customers);s.applications=own(s.applications);
- s.ledgerAccounts=own(s.ledgerAccounts||[]);s.journalDrafts=own(s.journalDrafts||[]);
- if(s.servicing){s.servicing.accounts=own(s.servicing.accounts);s.servicing.plans=own(s.servicing.plans);s.servicing.transactions=own(s.servicing.transactions);s.servicing.reconciliations=own(s.servicing.reconciliations||[]);s.servicing.followups=own(s.servicing.followups||[]);}
- if(s.customerPortal){s.customerPortal.requests=own(s.customerPortal.requests);s.customerPortal.messages=own(s.customerPortal.messages);s.customerPortal.kyc=s.customerPortal.kyc.filter(x=>!isSyntheticId(x.customerId));}
- if(s.smsCentre)s.smsCentre.campaigns=own(s.smsCentre.campaigns);
- delete s.syntheticTestData;s.audit.unshift({at:now.toISOString(),actorId:"system",action:"test_data.purge",detail:"Removed synthetic test v1 cohort. Immutable audit history retained."});return {changed:true};
+ const next=structuredClone(s),removed:Record<string,number>={};
+ const own=<T extends object>(key:string,rows:T[],id:(r:T)=>unknown=(r)=>(r as {id?:string}).id)=>{const kept=rows.filter(x=>!isSyntheticId(id(x)));removed[key]=rows.length-kept.length;return kept;};
+ next.branches=own("branches",next.branches);next.staff=own("staff",next.staff);next.products=own("products",next.products);next.customers=own("customers",next.customers);next.applications=own("applications",next.applications);
+ if(next.ledgerAccounts)next.ledgerAccounts=own("ledgerAccounts",next.ledgerAccounts);if(next.journalDrafts)next.journalDrafts=own("journals",next.journalDrafts);
+ if(next.servicing){const d=next.servicing;d.accounts=own("loanAccounts",d.accounts);d.plans=own("releasePlans",d.plans);d.transactions=own("transactions",d.transactions);if(d.reconciliations)d.reconciliations=own("reconciliations",d.reconciliations);if(d.followups)d.followups=own("followups",d.followups);}
+ if(next.customerPortal){const p=next.customerPortal;p.requests=own("requests",p.requests);p.messages=own("messages",p.messages);p.kyc=own("kyc",p.kyc,x=>x.customerId);p.accounts=own("portalAccounts",p.accounts,x=>x.customerId);p.sessions=own("portalSessions",p.sessions,x=>x.customerId);}
+ if(next.smsCentre)next.smsCentre.campaigns=own("smsCampaigns",next.smsCentre.campaigns);
+ // Stop before mutating anything if ANY retained data refers to this cohort. Audit history is immutable.
+ const linked=(v:unknown):boolean=>typeof v==="string"?v.includes(prefix):!!v&&typeof v==="object"&&Object.entries(v).some(([k,x])=>k.includes(prefix)||linked(x));
+ const {audit:ignoredAudit,syntheticTestData:marker,...operational}=next;
+ if(linked(operational))throw Error("Unexpected linkage to test records outside the isolated cohort; no records removed.");
+ const count=Object.values(removed).reduce((n,x)=>n+x,0);
+ if(count&&!marker)throw Error("Unmarked test cohort requires investigation; no records removed.");
+ const before=realPortfolioCheck(s,now.toISOString().slice(0,10)),after=realPortfolioCheck(next,now.toISOString().slice(0,10));
+ if(JSON.stringify(before)!==JSON.stringify(after))throw Error("Real portfolio reconciliation changed; no records removed.");
+ if(!marker)return {changed:false,removed,remaining:0,real:after};
+ if(!after.activeAdministrators)throw Error("No active real administrator; no records removed.");
+ // Keep audit event object identities so the database appends only the new event.
+ next.audit=s.audit;delete next.syntheticTestData;
+ Object.assign(s,next);delete s.syntheticTestData;
+ s.audit.unshift({at:now.toISOString(),actorId:"system",action:"test_data.purge",detail:"Removed "+count+" records from isolated synthetic test cohort. Real portfolio reconciled unchanged; immutable audit history retained."});
+ return {changed:true,removed,remaining:0,real:after};
 }
